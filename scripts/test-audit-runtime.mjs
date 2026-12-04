@@ -9,8 +9,7 @@ const dir = path.resolve(process.env.AUDIT_BUNDLE_OUT || 'dist/audit-release')
 const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json')))
 assert.ok(manifest.stage >= 3)
 const code = fs.readFileSync(path.join(dir, manifest.frontend), 'utf8')
-// manifest.frozen 表示发布产物是线上已验证的冻结包，不含审计插桩函数；
-// 此时 shipped 侧变体不适用，仅运行 source 侧回归。
+// 冻结包只包含已移植的补丁。配置同步在冻结包中也执行生产变体。
 const frozen = Boolean(manifest.frozen)
 const variants = frozen ? ['source'] : ['source', 'shipped']
 const ast = parse(code, { sourceType: 'module' })
@@ -266,7 +265,7 @@ for (const variant of variants) {
 }
 
 assert.ok(manifest.stage >= 5, 'current regression requires the stage-five runtime')
-const popupFunctions = frozen ? null : componentFunctions('AdPopup')
+const popupFunctions = componentFunctions('AdPopup')
 const featuredFunctions = frozen ? null : componentFunctions('FeaturedPage')
 for (const variant of variants) {
   const ctx=vm.createContext({ mediaUrl:v=>v, ia:v=>v, formatDuration:v=>v, Wo:v=>v })
@@ -281,15 +280,22 @@ for (const variant of variants) {
   assert.deepEqual(Array.from(sort(fallback,'最热'),v=>v.id),['b','c','a','zero'])
   console.log('PASS '+variant+': hottest uses unrounded raw count; w/万 fallback; zero priority; stable ties')
 }
-for (const variant of variants) {
+for (const variant of ['source', 'shipped']) {
   const refs={ ads:{value:[{name:'bad',image:'/bad.ceb',url:'https://example.invalid/A'},{name:'good',image:'/good.png',url:'https://example.invalid/B'}]}, grid:{value:[]}, index:{value:0}, mode:{value:'image'}, visible:{value:false}, src:{value:''}, href:{value:''}, current:{value:null}, length:{value:2} }
   const events=[],storage=new Map(),timers=new Map();let timerId=0
+  const decrypt=async src=>{if(src==='/bad.ceb')throw new Error('404');return src}
+  const track=(ad,slot)=>events.push({ad,slot})
   const ctx=vm.createContext({afterAds:refs.ads,d:refs.ads,gridAds:refs.grid,o:refs.grid,index:refs.index,r:refs.index,mode:refs.mode,l:refs.mode,visible:refs.visible,f:refs.visible,currentSrc:refs.src,C:refs.src,currentHref:refs.href,s:refs.href,currentAd:refs.current,auditCurrentAd:refs.current,queueLen:refs.length,h:refs.length,
     sessionIndex:0,a:0,showGen:0,n:0,sessionQueueDone:false,t:false,nextTimer:null,auditNextTimer:null,DONE_KEY:'done',oc:'done',
     sessionStorage:{setItem:(k,v)=>storage.set(k,v)},setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id),
-    decryptMedia:async src=>{if(src==='/bad.ceb')throw new Error('404');return src},jn:async src=>{if(src==='/bad.ceb')throw new Error('404');return src},resolveAdTarget:ad=>ad.url,It:ad=>ad.url,
-    trackAdInteraction:(ad,slot)=>events.push({ad,slot}),auditTrack:(ad,slot)=>events.push({ad,slot}),URL,location:{href:'https://fixture.invalid/'}})
-  const names=variant==='source'?['showAt','markDone','close','onAdClick','onImageError','refreshPopupConfig']:['m','x','w','T','auditImageError','auditRefreshPopupConfig']
+    decryptMedia:decrypt,jn:decrypt,resolveAdTarget:ad=>ad.url,It:ad=>ad.url,
+    trackAdInteraction:track,auditTrack:track,URL,location:{href:'https://fixture.invalid/'}})
+  if (frozen) Object.assign(ctx,{m:refs.visible,y:refs.src,b:refs.length,wc:'done',ai:decrypt,R0:ad=>ad.url,auditPopupTrack:track})
+  const names = variant === 'source'
+    ? ['showAt','markDone','close','onAdClick','onImageError','refreshPopupConfig']
+    : frozen
+      ? ['h','w','x','u','auditPopupImageError','auditRefreshPopupConfig']
+      : ['m','x','w','T','auditImageError','auditRefreshPopupConfig']
   const program=variant==='source'?names.map(n=>sourceFunction('src/components/AdPopup.vue',n)):names.map(popupFunctions)
   vm.runInContext(program.join('\n'),ctx)
   await ctx[names[0]](0);await tick()
@@ -347,7 +353,7 @@ for (const variant of variants) {
 }
 
 assert.ok(manifest.stage >= 6, 'automatic configuration sync requires the stage-six artifact')
-for (const variant of variants) {
+for (const variant of ['source', 'shipped']) {
   const state={ready:false,error:'',version:0,config:{apps:[]},popups:{},tabs:{}}
   const timers=new Map(),calls=[];let timerId=0
   const emitter=()=>({listeners:new Map(),addEventListener(name,fn){if(!this.listeners.has(name))this.listeners.set(name,new Set());this.listeners.get(name).add(fn)},removeEventListener(name,fn){this.listeners.get(name)?.delete(fn)},emit(name){for(const fn of this.listeners.get(name)||[])fn()}})
@@ -357,10 +363,11 @@ for (const variant of variants) {
   const request=async(url,options)=>{calls.push(url.split('?')[0]);assert.equal(options.cache,'no-store');return responder(url)}
   const serve=url=>Promise.resolve(url.includes('/meta.json')?{version:published.meta.version}:structuredClone(published))
   responder=serve
-  const ctx=vm.createContext({siteConfig:state,rt:state,siteConfigFlight:null,auditSiteFlight:null,siteConfigLoaded:false,auditSiteLoaded:false,siteSyncCleanup:null,auditSiteCleanup:null,
-    fetchJsonTimed:request,auditJSON:request,applyApiSession(){},sy(){},readonly:v=>v,Zt:v=>v,window:win,document:doc,
+  const ctx=vm.createContext({siteConfig:state,rt:state,l0:state,siteConfigFlight:null,auditSiteFlight:null,siteConfigLoaded:false,auditSiteLoaded:false,siteSyncCleanup:null,auditSiteCleanup:null,
+    fetchJsonTimed:request,auditJSON:request,applyApiSession(){},sy(){},_y(){},readonly:v=>v,Zt:v=>v,e0:v=>v,window:win,document:doc,
     setInterval:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id},clearInterval:id=>timers.delete(id)})
-  const names=variant==='source'?['emptySiteConfig','applySiteConfig','loadSiteConfig','startSiteConfigSync']:['auditEmpty','auditApplySite','yy','auditSiteStart']
+  const loader = frozen ? 'By' : 'yy'
+  const names=variant==='source'?['emptySiteConfig','applySiteConfig','loadSiteConfig','startSiteConfigSync']:['auditEmpty','auditApplySite',loader,'auditSiteStart']
   vm.runInContext((variant==='source'?names.map(n=>sourceFunction('src/composables/useSiteConfig.js',n)):names.map(topFunction)).join('\n'),ctx)
   const initial=deferred();responder=()=>initial.promise
   const first=ctx[names[2]](),second=ctx[names[2]]()

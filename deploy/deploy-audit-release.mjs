@@ -3,11 +3,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { hashBytes as sha, iosDownloadPath, patchIosDownload, patchLegacyIosProfileLocation, patchProductionIndex, verifyPublicEntries } from './production-entry.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const read = file => fs.readFileSync(file, 'utf8')
 function atomic(file, data, mode = 0o644) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -67,7 +66,11 @@ async function deploy(revision, out) {
     assert.equal(sha(data), item.sha256)
     return { ...item, data, sha256: item.sha256, sticky: target.endsWith('/najin-pay-bff.mjs') }
   })
-  for (const [i, target] of ingressPaths.entries()) operations.push({ target, data: patchIngress(read(target), i === 2, manifest.stage >= 2), sticky: true })
+  for (const [i, target] of ingressPaths.entries()) {
+    const secured = patchIngress(read(target), i === 2, manifest.stage >= 2)
+    const data = i === 0 ? patchLegacyIosProfileLocation(secured) : secured
+    operations.push({ target, data, sticky: true, rollbackData: data === secured ? undefined : secured })
+  }
   for (const item of operations) {
     item.before = fs.existsSync(item.target) ? fs.readFileSync(item.target) : null
     if (item.before) assert.equal(sha(item.before), expected[item.target], 'Unexpected runtime drift: ' + item.target)
@@ -75,7 +78,10 @@ async function deploy(revision, out) {
     item.sha256 = sha(item.data)
   }
   const indexFile = web + '/index.html', index = read(indexFile)
-  assert.equal(index.split('/assets/' + previous.frontend).length, 2)
+  const downloadFile = web + iosDownloadPath + 'index.html', download = read(downloadFile)
+  const nextIndex = patchProductionIndex(index, previous.frontend, manifest.frontend)
+  const nextDownload = patchIosDownload(download)
+  const publicEntries = [{ path: '/', sha256: sha(nextIndex) }, { path: iosDownloadPath, sha256: sha(nextDownload) }]
   assert.equal(sha(fs.readFileSync(web + '/assets/' + previous.frontend)), previous.frontendSha256)
   const bundle = fs.readFileSync(path.join(out, manifest.frontend))
   assert.equal(sha(bundle), manifest.frontendSha256)
@@ -84,6 +90,7 @@ async function deploy(revision, out) {
   fs.mkdirSync(backup, { recursive: true, mode: 0o700 })
   for (const [i, op] of operations.entries()) if (op.before) fs.writeFileSync(path.join(backup, i + '.before'), op.before, { mode: 0o600 })
   fs.writeFileSync(backup + '/index.before', index, { mode: 0o600 })
+  fs.writeFileSync(backup + '/download-index.before', download, { mode: 0o600 })
   fs.writeFileSync(backup + '/receipt.before', read(receiptFile), { mode: 0o600 })
   const publishedFile = '/opt/ads-king/site-data/published.json'
   if (fs.existsSync(publishedFile)) fs.writeFileSync(backup + '/published.before.json', fs.readFileSync(publishedFile), { mode: 0o600 })
@@ -132,23 +139,25 @@ async function deploy(revision, out) {
       fs.renameSync(path.join(live, name), target)
     }
     atomic(web + '/assets/' + manifest.frontend, bundle)
-    atomic(indexFile, index.replace('/assets/' + previous.frontend, '/assets/' + manifest.frontend))
-    const publicBundle = await fetch('https://b12sl5x.cn/assets/' + manifest.frontend)
-    assert.equal(publicBundle.status, 200)
-    assert.equal(sha(Buffer.from(await publicBundle.arrayBuffer())), manifest.frontendSha256)
-    assert.ok((await (await fetch('https://b12sl5x.cn/?audit=' + revision)).text()).includes(manifest.frontend))
+    atomic(indexFile, nextIndex)
+    atomic(downloadFile, nextDownload)
+    await verifyPublicEntries({ ...manifest, publicEntries })
     for (const op of operations) assert.equal(sha(fs.readFileSync(op.target)), op.sha256, 'Runtime hash ' + op.target)
-    const receipt = { ...manifest, revision, deployedAt: new Date().toISOString(), status: 'verified',
+    const receipt = { ...manifest, revision, deployedAt: new Date().toISOString(), status: 'verified', publicEntries,
       files: operations.map(({ source, target, sha256 }) => ({ source, target, sha256 })) }
     fs.writeFileSync(backup + '/receipt.json', JSON.stringify(receipt, null, 2), { mode: 0o600 })
     atomic(receiptFile, JSON.stringify(receipt, null, 2) + '\n')
     console.log('DEPLOYED ' + JSON.stringify({ revision, stage: manifest.stage, frontendSha256: manifest.frontendSha256, backup, files: receipt.files.length }))
   } catch (error) {
     for (const op of [...operations].reverse()) {
-      if (op.sticky && ingressValidated) continue
+      if (op.sticky && ingressValidated) {
+        if (op.rollbackData !== undefined) atomic(op.target, op.rollbackData)
+        continue
+      }
       if (op.before) atomic(op.target, op.before)
     }
     atomic(indexFile, index)
+    atomic(downloadFile, download)
     execFileSync('nginx', ['-t'], { stdio: 'inherit' })
     execFileSync('systemctl', ['restart', 'ads-king-admin', 'najin-pay'])
     execFileSync('systemctl', ['reload', 'nginx'])
