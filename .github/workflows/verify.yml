@@ -47,8 +47,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
+          # 沿用已验证的 SDK 命令行工具版本，只升级 Action 运行时。
+          cmdline-tools-version: '12266719'
           accept-android-sdk-licenses: true
           packages: platforms;android-35 build-tools;35.0.0 platform-tools
       - uses: gradle/actions/setup-gradle@v6
