@@ -8,6 +8,12 @@
 - 锁文件变化时，先在隔离目录以后台服务用户执行 `npm ci --omit=dev`，用临时数据验证后台安全、广告发布、配置写入和 SQLite。通过后才切换 `node_modules` 与 `package.json`，后台服务只重启一次。支付或 Nginx 仅在它们自己的运行文件变化时才有动作。
 - 后台健康检查和公网验证通过后写入新锁文件，回执记录 `adminLockSha256` 和 `runtimeChanges.adminDependenciesInstalled`。失败时恢复已切换的后台文件和依赖，只有已尝试重启的服务才会在回滚时重启。旧依赖留在该次发布备份的 `admin-dependencies/` 中。
 
+#### #42 线上验收
+
+- 2026-12-05 03:34:25（新加坡时间），#42 合并触发的自动部署通过受限 SSH 与公网回执验证。生产修订为 `c57be0f9f212d68a5fa5bb6c1effb999c06150ec`。这次只发布 #42，#41 未重新发布。[生产部署任务](https://github.com/joker0908-bot/joker-ads/actions/runs/47409538746/job/145309028660)
+- 候选和线上 `admin/package-lock.json` 内容相同，SHA-256 均为 `e52ed42d6fc8973462aaa9d6c6b0fcc52ffec5c705091995eb720c2548644363`。生产跳过后台依赖安装和隔离验收。回执记录 `filesChanged: 0`、`adminDependenciesInstalled: false`、`restarted: []`、`nginxReloaded: false`，即无运行文件改动、无服务重启、无 Nginx 重载。
+- 主站首页、后台健康检查和支付健康检查均返回 HTTP 200。
+
 ### 编译依赖事故与验收
 
 - #35 两次自动部署和 #36 的生产端 npm 日志记录了 `hls.js` 下载阶段的 `read ETIMEDOUT`。npm 退出值 `-110` 在 SSH 传回 Actions 时显示为 `146`。这些运行已完成 SSH 认证和源码解包。
