@@ -41,6 +41,9 @@ code = int(sys.argv[1])
 err = open(sys.argv[2], errors="replace").read()
 out = open(sys.argv[3], errors="replace").read()
 if code == 0:
+    for marker in ("开始安装发布编译依赖", "已核对当前生产回执，跳过重复发布"):
+        if marker in out.splitlines():
+            print(marker)
     sys.exit(0)
 text = "\n".join(line for line in err.splitlines() if not line.startswith("debug")) + "\n" + out
 transport = "尚未确认建立 SSH 连接"
