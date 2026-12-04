@@ -21,6 +21,20 @@ export function patchFrozenSiteConfig(code, { exact }) {
   code += '\n' + sourceFunction('src/composables/useSiteConfig.js', 'emptySiteConfig', { emptySiteConfig: 'auditEmpty' })
   code += '\n' + sourceFunction('src/api/timedFetch.js', 'withRequestDeadline', { withRequestDeadline: 'auditDeadline' })
   code += '\n' + sourceFunction('src/api/timedFetch.js', 'fetchJsonTimed', { fetchJsonTimed: 'auditJSON', withRequestDeadline: 'auditDeadline' })
+  code += '\nvar claimInFlight,refreshInFlight,auditCardShown;'
+  const customer = {
+    customerState: 'we', applyCustomerResult: 'auditApplyCustomer', claimCustomer: 'ts', refreshCustomer: 'u0',
+    deviceFp: 'Qf', inviteCodeFromLocation: 'Ef', TOKEN_KEY: 'xp', fetchJsonTimed: 'auditJSON', readonly: 'e0',
+    shouldAutoShowCard: 'as', markCardShown: 'ns', cardShown: 'auditCardShown',
+  }
+  const customerFile = 'src/composables/useCustomer.js'
+  code += '\n' + sourceFunction(customerFile, 'applyCustomerResult', customer)
+  code = replaceFunction(code, 'ts', sourceFunction(customerFile, 'claimCustomer', customer).replace('Qf: Qf()', 'deviceFp: Qf()'))
+  code = replaceFunction(code, 'u0', sourceFunction(customerFile, 'refreshCustomer', customer))
+  code = replaceFunction(code, 'as', sourceFunction(customerFile, 'shouldAutoShowCard', customer))
+  code = replaceFunction(code, 'ns', sourceFunction(customerFile, 'markCardShown', customer))
+  code = exact(code, 'fetch(`/api/public/pay/orders?token=${encodeURIComponent(O)}`,{credentials:"include",headers:{Accept:"application/json"}})',
+    'fetch("/api/public/pay/orders",{credentials:"include",headers:{Accept:"application/json","X-Card-Token":O}})')
   code = patchSiteConfigSync(code, { siteConfig: 'l0', applyApiSession: '_y', readonly: 'e0', loadSiteConfig: 'By' })
   code = exact(code, 'const l0=m0({ready:!1,config:{...sy},popups:{...Mo},tabs:{...ze},version:1})', 'const l0=m0({ready:!1,error:"",...auditEmpty(),version:0})')
   code = exact(code, 'Q1(B4).use(v7).mount("#app")}g7();', 'Q1(B4).use(v7).mount("#app");auditSiteStart()}g7();')

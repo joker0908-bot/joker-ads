@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { inlineScripts } from '../deploy/html-fragments.mjs'
 
 const root = path.resolve('..')
 const files = fs.readdirSync(root).filter(f => f.endsWith('.js'))
@@ -19,7 +20,7 @@ for (const file of files) {
 
 // Search fresh.html for base64 or json config blobs
 const h = fs.readFileSync(path.join(root, 'fresh.html'), 'utf8')
-const scriptMatches = h.match(/<script[^>]*>([\s\S]*?)<\/script>/gi) || []
+const scriptMatches = inlineScripts(h)
 console.log('\nInline scripts:', scriptMatches.length)
 for (const s of scriptMatches.slice(0, 5)) {
   if (s.length < 5000 && !s.includes('webpackJsonp')) {

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@babel/parser": "7.29.8"
+    "@babel/parser": "7.29.8",
+    "parse5": "8.1.1"
   }
 }

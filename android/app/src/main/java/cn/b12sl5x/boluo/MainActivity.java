@@ -5,10 +5,15 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Process;
+import android.provider.DocumentsContract;
 import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -172,6 +177,26 @@ public final class MainActivity extends Activity {
         pendingImage = null; pendingImageId = null; pendingImageReply = null;
     }
 
+    private Uri writablePickedDocument(Uri destination) {
+        if (destination == null || !ContentResolver.SCHEME_CONTENT.equals(destination.getScheme())
+                || destination.getAuthority() == null || !DocumentsContract.isDocumentUri(this, destination)) {
+            return null;
+        }
+        String authority = destination.getAuthority();
+        ProviderInfo provider = getPackageManager().resolveContentProvider(authority, 0);
+        if (provider == null || !provider.exported || provider.applicationInfo.uid == Process.myUid()) return null;
+        String documentId = DocumentsContract.getDocumentId(destination);
+        // 只使用 SAF 文档构造器生成的地址，并检查该地址的显式写入授权。
+        Uri document = DocumentsContract.buildDocumentUri(authority, documentId);
+        if (DocumentsContract.isTreeUri(destination)) {
+            Uri tree = DocumentsContract.buildTreeDocumentUri(authority, DocumentsContract.getTreeDocumentId(destination));
+            document = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
+        }
+        if (!document.equals(destination) || checkUriPermission(document, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return null;
+        return document;
+    }
+
     private void openExternal(String url) {
         if (!UrlPolicy.isExternal(url)) return;
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
@@ -208,11 +233,12 @@ public final class MainActivity extends Activity {
             clearPendingImage();
             if (reply == null) return;
             if (result != RESULT_OK) { replyResult(reply, id, "cancelled", ""); return; }
-            if (data == null || data.getData() == null || bytes == null) {
-                replyResult(reply, id, "error", "INVALID_SAVE_RESULT"); return;
-            }
             try {
-                try (OutputStream stream = getContentResolver().openOutputStream(data.getData())) {
+                Uri destination = writablePickedDocument(data == null ? null : data.getData());
+                if (bytes == null || destination == null) {
+                    replyResult(reply, id, "error", "INVALID_SAVE_RESULT"); return;
+                }
+                try (OutputStream stream = getContentResolver().openOutputStream(destination)) {
                     if (stream == null) throw new IllegalStateException("No output stream");
                     stream.write(bytes);
                     stream.flush();

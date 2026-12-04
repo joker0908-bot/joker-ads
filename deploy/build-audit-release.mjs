@@ -19,8 +19,9 @@ const businessContact = 'https://t.me/xyshouchuliang'
 function updateFrozenBusinessContact(bundle) {
   const previous = 'https://t.me/Ailen99999'
   assert.equal(bundle.split(previous).length - 1, 2, '商务合作旧地址必须恰好出现两次')
-  assert.equal(bundle.includes(businessContact), false, '冻结包已包含新地址，请重新核对入口')
-  return bundle.replaceAll(previous, businessContact)
+  const updated = bundle.replaceAll(previous, businessContact)
+  assert.equal(updated.split(businessContact).length - 1, 2, '商务合作新地址必须恰好出现两次')
+  return updated
 }
 const code = fs.existsSync(override)
   ? patchFrozenSiteConfig(updateFrozenBusinessContact(fs.readFileSync(override, 'utf8')), { exact })
@@ -28,7 +29,8 @@ const code = fs.existsSync(override)
 const frontendSha256 = digest(code)
 const frontend = `index-audit-${config.stage}-${frontendSha256.slice(0, 12)}.js`
 const files = ['admin/server.mjs', ...fs.readdirSync(path.join(root, 'admin/lib')).filter(n => n.endsWith('.mjs')).map(n => 'admin/lib/' + n),
-  'admin/public/admin.js', 'admin/public/index.html', 'admin/public/admin.css', 'deploy/najin-pay-bff.mjs']
+  'admin/public/admin.js', 'admin/public/index.html', 'admin/public/admin.css',
+  'admin/public/_style-source.html', 'deploy/najin-pay-bff.mjs']
 fs.mkdirSync(out, { recursive: true })
 fs.writeFileSync(path.join(out, frontend), code)
 const manifest = { schema: 1, stage: config.stage, frontend, frontendSha256,

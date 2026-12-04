@@ -2,12 +2,11 @@ import { reactive, readonly } from 'vue'
 import { fetchJsonTimed } from '../api/timedFetch.js'
 
 const FP_KEY = 'dw_device_fp'
-// 客户凭据首选后端签发的 HttpOnly cookie `dw_card`；localStorage 的 dw_card_token
-// 仅作为 claim 等 POST 请求 body 中 cardToken 字段的载荷来源，不再拼进 URL query。
+// 只读取旧版凭据以迁移到后端签发的 HttpOnly cookie。
 const TOKEN_KEY = 'dw_card_token'
-const SHOWN_KEY = 'dw_card_shown'
 let claimInFlight = null
 let refreshInFlight = null
+let cardShown = false
 
 export const customerState = reactive({
   ready: false,
@@ -84,9 +83,12 @@ export async function claimCustomer() {
     applyCustomerResult(data)
     customerState.isNew = !!data.isNew
     customerState.error = ''
-    if (data.token) {
+    try { localStorage.removeItem('dw_card_shown') } catch {}
+    if (body.cardToken) {
       try {
-        localStorage.setItem(TOKEN_KEY, data.token)
+        const verified = await fetchJsonTimed('/api/public/customers/me', { credentials: 'include' })
+        if (verified.customerId === data.customerId && verified.cardNo === data.cardNo &&
+            localStorage.getItem(TOKEN_KEY) === body.cardToken) localStorage.removeItem(TOKEN_KEY)
       } catch {}
     }
     return readonly(customerState)
@@ -139,17 +141,11 @@ export async function refreshCustomer() {
 }
 
 export function shouldAutoShowCard() {
-  if (!customerState.isNew || !customerState.cardNo) return false
-  try {
-    if (localStorage.getItem(SHOWN_KEY) === customerState.cardNo) return false
-  } catch {}
-  return true
+  return customerState.isNew && Boolean(customerState.cardNo) && !cardShown
 }
 
 export function markCardShown() {
-  try {
-    if (customerState.cardNo) localStorage.setItem(SHOWN_KEY, customerState.cardNo)
-  } catch {}
+  if (customerState.cardNo) cardShown = true
 }
 
 export function useCustomer() {

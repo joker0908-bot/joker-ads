@@ -92,7 +92,7 @@ async function deploy(revision, out) {
   const expected = { ...baseline, ...Object.fromEntries((previous.files || []).map(f => [f.target, f.sha256])) }
   const ingressPaths = ['/www/server/panel/vhost/nginx/b12sl5x.cn.conf', '/www/server/panel/vhost/nginx/admin.b12sl5x.cn.conf', '/www/server/panel/vhost/nginx/extension/seduoduo.cc/ads-king-proxy.conf']
   const operations = manifest.files.map(item => {
-    assert.match(item.source, /^(admin\/(server\.mjs|lib\/[\w-]+\.mjs|public\/(admin\.(js|css)|index\.html))|deploy\/najin-pay-bff\.mjs)$/)
+    assert.match(item.source, /^(admin\/(server\.mjs|lib\/[\w-]+\.mjs|public\/(admin\.(js|css)|(?:index|_style-source)\.html))|deploy\/najin-pay-bff\.mjs)$/)
     const target = item.source.startsWith('admin/') ? '/opt/ads-king/' + item.source : '/opt/ads-king/najin-pay-bff.mjs'
     assert.equal(item.target, target)
     const data = read(path.join(root, item.source)).replaceAll('\r\n', '\n')

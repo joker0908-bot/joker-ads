@@ -29,7 +29,7 @@
   "src/components/TabShell.vue": "e5e60be0a7b5f3950e4b05877910d5dd0baf2be37a0777f8fa4c956005b43cf3",
   "src/components/ToastHost.vue": "a4b31fdcff696bae3f66c937fe72749d9f31bd47d60ceeefb2fec4496b9e4ffa",
   "src/composables/useApiFeed.js": "dd709f863045915ffa17ac2a43ab0a9f8b5287ce8f2ecc248db2c364d77c8f0a",
-  "src/composables/useCustomer.js": "5081068b1f00e306128697f799d7f0f9913a33d0f00200d7b7252a70df9f41a8",
+  "src/composables/useCustomer.js": "a91ac50922c8491414444662f17b1b29ced6b3ef53c97d7dc1c669ecdcf8aef0",
   "src/composables/useSiteConfig.js": "2877d2f12791eae2a7aff94e35b680cf6eedfb8a6f925255af7a02f4c1e76262",
   "src/composables/useTabbar.js": "16b52f55bced3000826ec010ddadcc18898a265184edd01be2c9e8d6896a9797",
   "src/composables/useToast.js": "48d9c11a62fbb4e200094c23190a385bc9813b3872de12287da611c064002857",

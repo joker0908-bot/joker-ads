@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { ensureDirs, LIVE_DIR, DRAFT_DIR, UPLOAD_DIR, PUBLIC_DIR, REPO_ROOT } from './lib/paths.mjs'
 import {
@@ -60,14 +61,28 @@ import { createDramaApiKey, deleteDramaApiKey, dramaKeyAllows, listDramaApiKeys,
 
 const HOST = process.env.ADMIN_HOST || '127.0.0.1'
 const PORT = Number(process.env.ADMIN_PORT || 8790)
-const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif'])
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif']
 
 ensureDirs()
 getDb()
 
 const app = express()
 app.set('trust proxy', 'loopback')
+app.use('/api/admin', rateLimit({
+  windowMs: 60_000,
+  limit: 240,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: '请求过于频繁' },
+}))
 app.use(express.json({ limit: '4mb' }))
+const publicMediaLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 1800,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, error: '请求过于频繁', code: 'rate_limited' },
+})
 
 const storage = multer.diskStorage({
   destination(req, _file, cb) {
@@ -77,7 +92,9 @@ const storage = multer.diskStorage({
     cb(null, dir)
   },
   filename(_req, file, cb) {
-    const ext = path.extname(file.originalname || '').toLowerCase()
+    const requested = path.extname(file.originalname || '').toLowerCase()
+    const ext = IMAGE_EXTS.find(expected => expected === requested)
+    if (!ext) return cb(new Error('仅支持图片上传'))
     cb(null, `${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`)
   },
 })
@@ -87,7 +104,7 @@ const upload = multer({
   limits: { fileSize: 8 * 1024 * 1024 },
   fileFilter(_req, file, cb) {
     const ext = path.extname(file.originalname || '').toLowerCase()
-    if (!IMAGE_EXTS.has(ext)) {
+    if (!IMAGE_EXTS.includes(ext)) {
       // 类型不符属于客户端错误，标记 400 避免落入兜底 500
       const err = new Error('仅支持图片上传')
       err.status = 400
@@ -506,7 +523,7 @@ app.get('/boluo-api/api/videos/:id/cover', async (req, res) => {
   }
 })
 
-app.get('/boluo-api/api/vseg', async (req, res) => {
+app.get('/boluo-api/api/vseg', publicMediaLimiter, async (req, res) => {
   try {
     boluoVideos.verifySeg(req.query.u, req.query.exp, req.query.sig)
     await boluoVideos.proxyMedia(req.query.u, res)
@@ -546,7 +563,7 @@ app.get('/api/public/videos', async (req, res) => {
   }
 })
 
-app.get('/api/public/videos/:id/media', async (req, res) => {
+app.get('/api/public/videos/:id/media', publicMediaLimiter, async (req, res) => {
   try {
     verifyPlayToken(req.params.id, req.query.exp, req.query.sig)
     if (isHuangguoId(req.params.id)) {
@@ -562,7 +579,7 @@ app.get('/api/public/videos/:id/media', async (req, res) => {
   }
 })
 
-app.get('/api/public/videos/:id/seg', async (req, res) => {
+app.get('/api/public/videos/:id/seg', publicMediaLimiter, async (req, res) => {
   try {
     verifyPlayToken(req.params.id, req.query.exp, req.query.sig)
     const ok = await writeSegment(req.params.id, req.query.p, res)
@@ -667,11 +684,14 @@ app.get('/api/admin/customers', requireAuth, requireRead('customers'), (req, res
   res.json(listCustomers({ limit, offset }))
 })
 
-app.post('/api/public/ad-click', (req, res) => {
-  // 点击上报限流：每 IP 每分钟 60 次，防刷量打爆 ad_events 表
-  if (!publicRateOk('ad-click', req, 60)) {
-    return res.status(429).json({ ok: false, error: '请求过于频繁' })
-  }
+const adClickLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, error: '请求过于频繁' },
+})
+app.post('/api/public/ad-click', adClickLimiter, (req, res) => {
   const db = getDb()
   db.prepare(`
     INSERT INTO ad_events (id, slot, item_name, event_type, url, ip, user_agent, created_at)
@@ -944,9 +964,11 @@ app.post('/api/admin/discard-draft', requireAuth, requireWrite('publish'), (_req
 
 app.post('/api/admin/upload', requireAuth, requireWrite('upload'), upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: '未收到文件' })
+  const file = path.resolve(req.file.path)
+  if (!file.startsWith(path.resolve(UPLOAD_DIR) + path.sep)) return res.status(400).json({ error: '无效的上传路径' })
   // magic bytes 复核不过即删除落盘文件并 400，防伪装脚本/马进入 /uploads
-  if (!sniffImageExt(req.file.path)) {
-    fs.rmSync(req.file.path, { force: true })
+  if (!sniffImageExt(file)) {
+    fs.rmSync(file, { force: true })
     return res.status(400).json({ error: '文件内容不是有效图片' })
   }
   const kind = String(req.query.kind || 'popup')

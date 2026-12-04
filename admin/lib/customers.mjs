@@ -30,7 +30,7 @@ export function cardCookie(token, req, maxAgeSec = TOKEN_MAX_AGE_SEC) {
 
 function newNumericId(db) {
   for (let i = 0; i < 24; i++) {
-    const n = `1${[...crypto.randomBytes(16)].map((b) => String(b % 10)).join('').slice(0, 12)}`
+    const n = `1${String(crypto.randomInt(1_000_000_000_000)).padStart(12, '0')}`
     const hit = db.prepare('SELECT 1 AS o FROM customers WHERE id = ? OR invite_code = ?').get(`DW${n}`, n)
     if (!hit) return n
   }
