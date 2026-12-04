@@ -3,6 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import dns from 'node:dns/promises'
+import { EventEmitter } from 'node:events'
+import https from 'node:https'
 import net from 'node:net'
 import vm from 'node:vm'
 import { spawn, spawnSync } from 'node:child_process'
@@ -149,6 +152,43 @@ try {
   assert.equal((await ctx.query({ mchOrderNo: 'old-fixture-order' }, '*')).status, 200)
   assert.equal(gatewayCalls, 1)
   console.log('PASS payment creation fails closed without gateway access; old-order query retained')
+  const { proxyMedia } = await import(pathToFileURL(path.join(dir, 'lib/boluoVideos.mjs')))
+  const originalLookup = dns.lookup, originalRequest = https.request
+  try {
+    const target = 'https://media.fixture.invalid/segment.ts'
+    const requests = []
+    let addresses = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]
+    dns.lookup = async () => addresses
+    https.request = (options, onResponse) => {
+      requests.push(options)
+      const request = new EventEmitter()
+      request.setTimeout = () => {}
+      request.end = () => {
+        const response = new EventEmitter()
+        response.statusCode = 200
+        response.headers = { 'content-type': 'video/mp2t' }
+        onResponse(response)
+        response.emit('data', Buffer.from('fixture segment'))
+        response.emit('end')
+      }
+      return request
+    }
+    const result = { setHeader() {}, send(body) { this.body = body } }
+    await assert.rejects(proxyMedia(target, result), { status: 403 })
+    assert.equal(requests.length, 0)
+    addresses = [...addresses, { address: '93.184.215.14', family: 4 }]
+    await proxyMedia(target, result)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].hostname, '93.184.215.14')
+    assert.equal(requests[0].servername, 'media.fixture.invalid')
+    assert.equal(requests[0].headers.Host, 'media.fixture.invalid')
+    assert.equal(requests[0].rejectUnauthorized, true)
+    assert.equal(result.body.toString(), 'fixture segment')
+  } finally {
+    dns.lookup = originalLookup
+    https.request = originalRequest
+  }
+  console.log('PASS 媒体代理拒绝非公网解析，只连接已校验 IP 并验证原域名 TLS')
 } finally {
   db?.close()
   child.kill()
