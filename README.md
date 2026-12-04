@@ -288,7 +288,7 @@ gradle -p android --no-daemon assembleRelease assembleDebug testDebugUnitTest li
 ### 7.2 生产部署工作流 `.github/workflows/deploy-production.yml`
 
 - 名称：`Deploy verified production release`。
-- 触发：`push` 到 `main`（路径过滤：`.github/workflows/deploy-production.yml`、`admin/**`、`src/**`、`scripts/test-*.mjs`、`deploy/**`、`package.json`、`package-lock.json`）与 `workflow_dispatch`。
+- 推送到 `main` 时，`admin/**`、`src/**`、`scripts/test-*.mjs`、`deploy/**` 下的非 Markdown 文件、`package.json` 或 `package-lock.json` 有变更会触发生产部署。仅修改 `deploy/` 的 `.md`、`.markdown` 文件或生产工作流规则时照常跑 CI。也可用 `workflow_dispatch` 手动触发生产部署。
 - 权限：`contents: read`；并发组 `joker-ads-production`，`cancel-in-progress: false`。
 - 环境：`production`，`url: https://b12sl5x.cn`；`timeout-minutes: 15`。
 - 步骤：

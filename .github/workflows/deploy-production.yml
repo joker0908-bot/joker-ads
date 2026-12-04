@@ -3,11 +3,12 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/workflows/deploy-production.yml
       - 'admin/**'
       - 'src/**'
       - 'scripts/test-*.mjs'
       - 'deploy/**'
+      - '!deploy/**/*.md'
+      - '!deploy/**/*.markdown'
       - package.json
       - package-lock.json
   workflow_dispatch:
