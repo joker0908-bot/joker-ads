@@ -33,8 +33,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Collections;
 
 public final class MainActivity extends Activity {
@@ -179,15 +177,24 @@ public final class MainActivity extends Activity {
         pendingImage = null; pendingImageId = null; pendingImageReply = null;
     }
 
-    private boolean canWritePickedDocument(Uri destination) {
+    private Uri writablePickedDocument(Uri destination) {
         if (destination == null || !ContentResolver.SCHEME_CONTENT.equals(destination.getScheme())
                 || destination.getAuthority() == null || !DocumentsContract.isDocumentUri(this, destination)) {
-            return false;
+            return null;
         }
-        ProviderInfo provider = getPackageManager().resolveContentProvider(destination.getAuthority(), 0);
-        return provider != null && provider.exported && provider.applicationInfo.uid != Process.myUid()
-                && checkUriPermission(destination, Process.myPid(), Process.myUid(),
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+        String authority = destination.getAuthority();
+        ProviderInfo provider = getPackageManager().resolveContentProvider(authority, 0);
+        if (provider == null || !provider.exported || provider.applicationInfo.uid == Process.myUid()) return null;
+        String documentId = DocumentsContract.getDocumentId(destination);
+        // 只使用 SAF 文档构造器生成的地址，并检查该地址的显式写入授权。
+        Uri document = DocumentsContract.buildDocumentUri(authority, documentId);
+        if (DocumentsContract.isTreeUri(destination)) {
+            Uri tree = DocumentsContract.buildTreeDocumentUri(authority, DocumentsContract.getTreeDocumentId(destination));
+            document = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
+        }
+        if (!document.equals(destination) || checkUriPermission(document, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return null;
+        return document;
     }
 
     private void openExternal(String url) {
@@ -227,13 +234,8 @@ public final class MainActivity extends Activity {
             if (reply == null) return;
             if (result != RESULT_OK) { replyResult(reply, id, "cancelled", ""); return; }
             try {
-                Uri destination = data == null ? null : data.getData();
-                if (bytes == null || !canWritePickedDocument(destination)) {
-                    replyResult(reply, id, "error", "INVALID_SAVE_RESULT"); return;
-                }
-                // 规范化后仍须是文档提供方的文档路径。
-                Path documentPath = Paths.get(destination.getPath()).normalize();
-                if (!documentPath.startsWith("/document") && !documentPath.startsWith("/tree")) {
+                Uri destination = writablePickedDocument(data == null ? null : data.getData());
+                if (bytes == null || destination == null) {
                     replyResult(reply, id, "error", "INVALID_SAVE_RESULT"); return;
                 }
                 try (OutputStream stream = getContentResolver().openOutputStream(destination)) {
