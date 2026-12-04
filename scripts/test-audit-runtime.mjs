@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
-import { parse } from '@babel/parser'
+import { parse } from '../deploy/audit-frontend.mjs'
 import { createPlaybackSession } from '../src/lib/playbackSession.js'
 const dir = path.resolve(process.env.AUDIT_BUNDLE_OUT || 'dist/audit-release')
 const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json')))

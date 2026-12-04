@@ -42,6 +42,32 @@ export function patchIngress(code, shared = false, bundle = false) {
   return code
 }
 
+export function planRuntimeChanges(operations) {
+  const changed = operations.filter(op => !op.before?.equals(Buffer.from(op.data)))
+  const services = []
+  if (changed.some(op => op.target === '/opt/ads-king/najin-pay-bff.mjs')) services.push('najin-pay')
+  if (changed.some(op => /^\/opt\/ads-king\/admin\/(server\.mjs|lib\/.+\.mjs)$/.test(op.target))) services.push('ads-king-admin')
+  return { changed, services, ingress: changed.some(op => op.target.endsWith('.conf')) }
+}
+
+function stageForcedCommand() {
+  const target = '/usr/local/sbin/joker-ads-ci-deploy'
+  const mirror = read(path.join(root, 'deploy/joker-ads-ci-deploy.sh'))
+  const start = mirror.indexOf('\n#!/usr/bin/env bash\n')
+  assert.ok(start >= 0, '找不到 SSH 强制命令的脚本起点')
+  const data = mirror.slice(start + 1)
+  const before = read(target)
+  if (before === data) return { sha256: sha(data) }
+
+  // 只迁移线上旧的整项目 npm 安装入口，其他线上脚本差异交给运维核对。
+  assert.match(before, /^[ \t]*npm ci --prefix "\$release" --ignore-scripts --no-audit --no-fund$/m)
+  assert.ok(before.includes('flock -n 9 || exit 75') && before.includes('test "$revision" = "$head_sha"'))
+  execFileSync('bash', ['-n'], { input: data })
+  // 旧脚本已从锁文件安装这些包，利用缓存离线核对新依赖目录可用。
+  execFileSync('npm', ['ci', '--prefix', path.join(root, 'deploy'), '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], { stdio: 'inherit' })
+  return { target, data, before, mode: fs.statSync(target).mode & 0o777, sha256: sha(data) }
+}
+
 // 上游 apiSession token 是架构性客户端凭据：前端 apiFetch 直连上游 /api/v1，
 // token 已随 JS bundle（baked api-session.json）与 APK 分发，site-bundle 是它的
 // 运行时轮换通道。此处不得做脱敏变换，否则管理员轮换 token 后浏览器拿不到新值。
@@ -78,6 +104,7 @@ async function deploy(revision, out) {
     else assert.equal(expected[item.target], undefined, 'Expected runtime file missing: ' + item.target)
     item.sha256 = sha(item.data)
   }
+  const { changed, services, ingress } = planRuntimeChanges(operations)
   const indexFile = web + '/index.html', index = read(indexFile)
   const downloadFile = web + iosDownloadPath + 'index.html', download = read(downloadFile)
   const nextIndex = patchProductionIndex(index, previous.frontend, manifest.frontend)
@@ -86,7 +113,19 @@ async function deploy(revision, out) {
   assert.equal(sha(fs.readFileSync(web + '/assets/' + previous.frontend)), previous.frontendSha256)
   const bundle = fs.readFileSync(path.join(out, manifest.frontend))
   assert.equal(sha(bundle), manifest.frontendSha256)
+  const assetFile = web + '/assets/' + manifest.frontend
+  const assetExists = fs.existsSync(assetFile)
+  if (assetExists) assert.equal(sha(fs.readFileSync(assetFile)), manifest.frontendSha256)
   if (manifest.stage >= 3) execFileSync(process.execPath, [path.join(root, 'scripts/test-audit-runtime.mjs')], { stdio: 'inherit', env: { ...process.env, AUDIT_BUNDLE_OUT: out } })
+  const forcedCommand = stageForcedCommand()
+  if (previous.revision === revision && previous.status === 'verified' &&
+      previous.frontendSha256 === manifest.frontendSha256 && previous.sourceDigest === manifest.sourceDigest &&
+      previous.forcedCommandSha256 === forcedCommand.sha256 && !forcedCommand.target &&
+      !changed.length && assetExists && nextIndex === index && nextDownload === download) {
+    await verifyPublicEntries({ ...manifest, publicEntries })
+    console.log('已核对当前生产回执，跳过重复发布')
+    return
+  }
   const backup = '/opt/ads-king/backups/audit-' + manifest.stage + '-' + revision + '-' + Date.now()
   fs.mkdirSync(backup, { recursive: true, mode: 0o700 })
   for (const [i, op] of operations.entries()) if (op.before) fs.writeFileSync(path.join(backup, i + '.before'), op.before, { mode: 0o600 })
@@ -96,14 +135,26 @@ async function deploy(revision, out) {
   const publishedFile = '/opt/ads-king/site-data/published.json'
   if (fs.existsSync(publishedFile)) fs.writeFileSync(backup + '/published.before.json', fs.readFileSync(publishedFile), { mode: 0o600 })
   fs.writeFileSync(backup + '/rollback.json', JSON.stringify({ revision, files: operations.map((o, i) => ({ target: o.target, before: o.before ? i + '.before' : null, sticky: o.sticky, beforeSha256: o.before ? sha(o.before) : null, afterSha256: o.sha256 })) }, null, 2), { mode: 0o600 })
+  const applied = []
   let ingressValidated = false
+  let restarted = false
+  let indexWritten = false
+  let downloadWritten = false
   try {
     console.log('开始安装生产文件')
-    for (const op of operations) atomic(op.target, op.data)
-    for (const op of operations.filter(o => o.target.endsWith('.mjs') || o.target.endsWith('/admin.js'))) execFileSync(process.execPath, ['--check', op.target])
-    execFileSync('nginx', ['-t'], { stdio: 'inherit' }); ingressValidated = true
-    execFileSync('systemctl', ['restart', 'najin-pay', 'ads-king-admin'])
-    execFileSync('systemctl', ['reload', 'nginx'])
+    for (const op of changed) {
+      atomic(op.target, op.data)
+      applied.push(op)
+    }
+    for (const op of changed.filter(o => o.target.endsWith('.mjs') || o.target.endsWith('/admin.js'))) execFileSync(process.execPath, ['--check', op.target])
+    if (ingress) execFileSync('nginx', ['-t'], { stdio: 'inherit' })
+    ingressValidated = true
+    if (services.length) {
+      restarted = true
+      execFileSync('systemctl', ['restart', ...services])
+    }
+    if (ingress) execFileSync('systemctl', ['reload', 'nginx'])
+    console.log('已处理生产运行文件 ' + JSON.stringify({ filesChanged: changed.length, restarted: services, nginxReloaded: ingress }))
     let healthy = false
     for (let i = 0; i < 40; i++) {
       try { healthy = (await fetch('http://127.0.0.1:8790/health')).ok && (await fetch('http://127.0.0.1:8787/pay-bff/health')).ok } catch {}
@@ -140,31 +191,47 @@ async function deploy(revision, out) {
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
       fs.renameSync(path.join(live, name), target)
     }
-    atomic(web + '/assets/' + manifest.frontend, bundle)
-    atomic(indexFile, nextIndex)
-    atomic(downloadFile, nextDownload)
+    if (!assetExists) atomic(assetFile, bundle)
+    if (nextIndex !== index) {
+      atomic(indexFile, nextIndex)
+      indexWritten = true
+    }
+    if (nextDownload !== download) {
+      atomic(downloadFile, nextDownload)
+      downloadWritten = true
+    }
     console.log('开始校验公网入口')
     await verifyPublicEntries({ ...manifest, publicEntries })
     for (const op of operations) assert.equal(sha(fs.readFileSync(op.target)), op.sha256, 'Runtime hash ' + op.target)
+    if (forcedCommand.target) {
+      fs.writeFileSync(backup + '/forced-command.before', forcedCommand.before, { mode: 0o600 })
+      atomic(forcedCommand.target, forcedCommand.data, forcedCommand.mode)
+      assert.equal(sha(read(forcedCommand.target)), forcedCommand.sha256)
+    }
     const receipt = { ...manifest, revision, deployedAt: new Date().toISOString(), status: 'verified', publicEntries,
+      forcedCommandSha256: forcedCommand.sha256,
+      runtimeChanges: { filesChanged: changed.length, restarted: services, nginxReloaded: ingress },
       files: operations.map(({ source, target, sha256 }) => ({ source, target, sha256 })) }
     fs.writeFileSync(backup + '/receipt.json', JSON.stringify(receipt, null, 2), { mode: 0o600 })
     console.log('开始写入生产回执')
     atomic(receiptFile, JSON.stringify(receipt, null, 2) + '\n')
     console.log('DEPLOYED ' + JSON.stringify({ revision, stage: manifest.stage, frontendSha256: manifest.frontendSha256, backup, files: receipt.files.length }))
   } catch (error) {
-    for (const op of [...operations].reverse()) {
+    for (const op of applied.reverse()) {
       if (op.sticky && ingressValidated) {
         if (op.rollbackData !== undefined) atomic(op.target, op.rollbackData)
         continue
       }
       if (op.before) atomic(op.target, op.before)
+      else fs.unlinkSync(op.target)
     }
-    atomic(indexFile, index)
-    atomic(downloadFile, download)
-    execFileSync('nginx', ['-t'], { stdio: 'inherit' })
-    execFileSync('systemctl', ['restart', 'ads-king-admin', 'najin-pay'])
-    execFileSync('systemctl', ['reload', 'nginx'])
+    if (indexWritten) atomic(indexFile, index)
+    if (downloadWritten) atomic(downloadFile, download)
+    if (restarted) execFileSync('systemctl', ['restart', ...services])
+    if (ingress && ingressValidated) {
+      execFileSync('nginx', ['-t'], { stdio: 'inherit' })
+      execFileSync('systemctl', ['reload', 'nginx'])
+    }
     console.error('ROLLED BACK application files; validated payment/proxy/data safety changes retained. Backup: ' + backup)
     throw error
   }
