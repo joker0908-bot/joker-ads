@@ -40,7 +40,11 @@ console.log('\n--- API paths ---')
 ;[...found.apis].slice(0, 30).forEach(u => console.log(u))
 
 console.log('\n--- Unique HTTP URLs ---')
-;[...found.urls].filter(u => !u.includes('vuejs.org') && !u.includes('w3.org')).slice(0, 50).forEach(u => console.log(u))
+;[...found.urls].filter(u => {
+  if (!URL.canParse(u)) return false
+  const { hostname } = new URL(u)
+  return !['vuejs.org', 'w3.org'].some(domain => hostname === domain || hostname.endsWith('.' + domain))
+}).slice(0, 50).forEach(u => console.log(u))
 
 console.log('\n--- GIFs ---')
 ;[...found.gifs].slice(0, 30).forEach(u => console.log(u))

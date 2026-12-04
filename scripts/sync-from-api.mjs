@@ -2,6 +2,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { htmlText } from '../deploy/html-fragments.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const api = JSON.parse(fs.readFileSync(path.join(ROOT, 'crawled/api/in-page/browser-api.json'), 'utf8'))
@@ -56,7 +57,7 @@ for (const app of config.apps) {
 const floatAd = api.getAllAD?.navigationTopBannerAds?.[0] || api.getAllAD?.floatAd?.[0]
 config.floatBanner = {
   title: floatAd?.name || 'PG电子大放水',
-  subtitle: floatAd?.remark?.replace(/<[^>]+>/g, '').slice(0, 24) || '投注爆千万',
+  subtitle: htmlText(String(floatAd?.remark || '')).slice(0, 24) || '投注爆千万',
   url: floatAd?.orgUrl || floatAd?.url || urlMap.get('PG电子') || '',
   signUrl: signMap.get('PG电子') || '',
   btn: '下载',

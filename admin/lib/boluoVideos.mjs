@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
+import { lookup } from 'node:dns'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
+import { BlockList, isIP } from 'node:net'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { LIVE_DIR } from './paths.mjs'
@@ -17,6 +19,11 @@ const DEFAULT_BASES = []
 const FETCH_MS = Math.max(2000, Number(process.env.BOLUO_FETCH_MS || 8000))
 const PLAY_TTL_SEC = Math.max(30, Number(process.env.VIDEO_PLAY_TTL_SEC || 300))
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+// 公网媒体代理和受信任的上游请求使用不同的连接池。
+const mediaProxyAgents = new Map([
+  [http, new http.Agent({ keepAlive: true, maxSockets: 32, maxTotalSockets: 128 })],
+  [https, new https.Agent({ keepAlive: true, maxSockets: 32, maxTotalSockets: 128 })],
+])
 // 非流式上游响应体累积上限，防内存放大；代理媒体体放宽
 const MAX_BODY_BYTES = 64 * 1024 * 1024
 const MAX_MEDIA_BYTES = 256 * 1024 * 1024
@@ -103,13 +110,15 @@ function isIpUrl(u) {
   try { return /^\d{1,3}(\.\d{1,3}){3}$/.test(new URL(u).hostname) } catch { return false }
 }
 
-function httpGet(url, { headers = {}, timeout = FETCH_MS, stream = false, maxBytes = MAX_BODY_BYTES } = {}) {
+function httpGet(url, { headers = {}, timeout = FETCH_MS, stream = false, maxBytes = MAX_BODY_BYTES, lookup } = {}) {
   return new Promise((resolve, reject) => {
     let u
     try { u = new URL(url) } catch { return reject(httpError(502, 'upstream', '加载失败，请检查网络后重试')) }
     const mod = u.protocol === 'http:' ? http : https
     const req = mod.request(u, {
       method: 'GET',
+      lookup,
+      agent: lookup ? mediaProxyAgents.get(mod) : undefined,
       rejectUnauthorized: !isIpUrl(u),
       headers: { 'User-Agent': UA, ...headers },
     }, (res) => {
@@ -396,24 +405,49 @@ export async function writePlaylist(id, mode, res) {
   res.send(out)
 }
 
+const blockedIpv4 = new BlockList()
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 3],
+]) blockedIpv4.addSubnet(address, prefix)
+const globalIpv6 = new BlockList()
+globalIpv6.addSubnet('2000::', 3, 'ipv6')
+const reservedIpv6 = new BlockList()
+reservedIpv6.addSubnet('2001:db8::', 32, 'ipv6')
+
+function isPublicMediaAddress(address, family) {
+  if (family === 4) return !blockedIpv4.check(address)
+  return family === 6 && globalIpv6.check(address, 'ipv6') && !reservedIpv6.check(address, 'ipv6')
+}
+
+// 在实际连接时筛选解析结果，避免校验域名后再次解析到非公网地址。
+function lookupPublicMedia(host, options, callback) {
+  lookup(host, { ...options, all: true }, (error, results) => {
+    if (error) return callback(error)
+    const allowed = results.filter(({ address, family }) => isPublicMediaAddress(address, family))
+    if (!allowed.length) return callback(httpError(403, 'forbidden', '该视频暂不可用'))
+    if (options.all) return callback(null, allowed)
+    callback(null, allowed[0].address, allowed[0].family)
+  })
+}
+
 function allowedProxyUrl(raw) {
   let u
   try { u = new URL(String(raw || '')) } catch { return null }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
-  const host = u.hostname
-  const lower = host.toLowerCase()
-  if (!host || lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1') return null
-  // IPv4 内网/保留段：RFC1918、链路本地、CGNAT 100.64.0.0/10、全零段
-  if (/^0\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return null
-  // IPv6（URL hostname 带方括号）：链路本地 fe80::/10、ULA fc00::/7、IPv4 映射地址
-  if (/^\[fe[89ab]/i.test(host) || /^\[f[cd]/i.test(host) || lower.startsWith('[::ffff:')) return null
+  if (u.username || u.password) return null
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  const family = isIP(host)
+  if (family && !isPublicMediaAddress(host, family)) return null
   return u
 }
 
 export async function proxyMedia(target, res) {
   const u = allowedProxyUrl(target)
   if (!u) throw httpError(403, 'forbidden', '该视频暂不可用')
-  const upstream = await httpGet(u.href, { maxBytes: MAX_MEDIA_BYTES })
+  const upstream = await httpGet(u.href, { maxBytes: MAX_MEDIA_BYTES, lookup: lookupPublicMedia })
   const text = upstream.body.toString('utf8')
   const isM3u8 = /m3u8|mpegurl/i.test(String(upstream.headers['content-type'] || ''))
     || text.startsWith('#EXTM3U')

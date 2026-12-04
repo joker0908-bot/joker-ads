@@ -312,7 +312,7 @@ const server = http.createServer(async (req, res) => {
     json(res, 404, { ok: false, message: 'not found' }, origin)
   } catch (e) {
     console.error('[pay-bff]', e)
-    json(res, 500, { ok: false, message: String(e.message || e) }, origin)
+    json(res, 500, { ok: false, message: '支付服务暂时不可用' }, origin)
   }
 })
 

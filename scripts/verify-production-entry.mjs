@@ -3,10 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import assert from 'node:assert/strict'
+import { inlineScripts } from '../deploy/html-fragments.mjs'
 const root = path.resolve(process.argv[2] || 'crawled/_production-entry/release')
 const record = JSON.parse(fs.readFileSync(path.join(root, 'release.json')))
 const js = fs.readFileSync(path.join(root, 'main/assets', record.javascript), 'utf8')
-const readScript = file => [...fs.readFileSync(path.join(root, file), 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
+const readScript = file => inlineScripts(fs.readFileSync(path.join(root, file), 'utf8')).join('\n')
 const helpers = js.slice(js.indexOf('function serverInviteTarget('), js.lastIndexOf('serverLegacyInvite()||Uu();'))
 const uf = js.slice(js.indexOf('function Uf('), js.indexOf('function ya('))
 const share = js.slice(js.indexOf('function ya('), js.indexOf('function kf('))

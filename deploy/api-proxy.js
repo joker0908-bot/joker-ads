@@ -12,7 +12,7 @@ const TARGETS = [
 export default {
   async fetch(request) {
     const url = new URL(request.url)
-    const path = url.pathname.replace(/^\/api\/v1/, '/api/v1')
+    const path = url.pathname
     const qs = url.search
 
     for (const base of TARGETS) {

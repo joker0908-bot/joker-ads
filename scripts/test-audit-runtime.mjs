@@ -320,13 +320,17 @@ for (const variant of ['source', 'shipped']) {
   assert.equal(refs.visible.value,false,'a completed queue does not reopen on configuration polling')
   console.log('PASS '+variant+': bad image skipped; correct index/link/click; no repeated B; ordinary image error; queue invalidation')
 }
-for (const variant of variants) {
+for (const variant of ['source', 'shipped']) {
+  const identity={customerId:'DW-QA',cardNo:'CARD-QA',inviteCode:'1234567890123'}
   const state={ready:false,customerId:'',cardNo:'',inviteCode:'',inviteCount:0,error:''},storage=new Map([['dw_device_fp','stable-fixture-fp']])
   const calls=[];let responder=async()=>({customerId:'DW-QA',cardNo:'CARD-QA',inviteCode:'1234567890123',inviteCount:0,token:'fixture-token'})
   const request=async(url,options)=>{calls.push({url,options});return responder(url,options)}
   const ctx=vm.createContext({customerState:state,He:state,claimInFlight:null,refreshInFlight:null,fetchJsonTimed:request,auditJSON:request,readonly:v=>v,Zt:v=>v,deviceFp:()=>storage.get('dw_device_fp'),Zf:()=>storage.get('dw_device_fp'),inviteCodeFromLocation:()=>'',Uf:()=>'',TOKEN_KEY:'dw_card_token',Cc:'dw_card_token',
-    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)}})
-  const names=variant==='source'?['applyCustomerResult','claimCustomer','refreshCustomer']:['auditApplyCustomer','Io','auditRefreshCustomer']
+    we:state,e0:v=>v,Qf:()=>storage.get('dw_device_fp'),Ef:()=>'',xp:'dw_card_token',cardShown:false,auditCardShown:false,
+    localStorage:{getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k),setItem:(k,v)=>{assert.notEqual(k,'dw_card_token');storage.set(k,v)}}})
+  const names=variant==='source'
+    ? ['applyCustomerResult','claimCustomer','refreshCustomer','shouldAutoShowCard','markCardShown']
+    : frozen ? ['auditApplyCustomer','ts','u0','as','ns'] : ['auditApplyCustomer','Io','auditRefreshCustomer','Vo','Ho']
   vm.runInContext((variant==='source'?names.map(n=>sourceFunction('src/composables/useCustomer.js',n)):names.map(topFunction)).join('\n'),ctx)
   const pending=deferred();responder=()=>pending.promise
   const first=ctx[names[1]](),second=ctx[names[1]]()
@@ -349,6 +353,21 @@ for (const variant of variants) {
   responder=async()=>({customerId:'OTHER',cardNo:'OTHER',inviteCode:'other',inviteCount:99})
   await assert.rejects(ctx[names[2]](),/身份不一致/)
   assert.equal(JSON.stringify(state),before)
+  storage.set('dw_card_token','legacy-fixture-token')
+  calls.length=0
+  responder=async url=>{if(url.endsWith('/me'))throw Object.assign(new Error('cookie unavailable'),{status:404});return identity}
+  await ctx[names[1]]()
+  assert.equal(storage.get('dw_card_token'),'legacy-fixture-token')
+  assert.equal(JSON.parse(calls[0].options.body).cardToken,'legacy-fixture-token')
+  assert.equal(calls[1].url,'/api/public/customers/me')
+  responder=async()=>identity
+  await ctx[names[1]]()
+  assert.equal(storage.has('dw_card_token'),false,'确认 HttpOnly Cookie 对应同一身份后清除旧凭据')
+  state.isNew=true
+  assert.equal(ctx[names[3]](),true)
+  ctx[names[4]]()
+  assert.equal(ctx[names[3]](),false)
+  assert.equal(storage.has('dw_card_shown'),false)
   console.log('PASS '+variant+': real customer GET refresh; identity preserved; concurrent recovery single-flight; 503 no claim; mismatch rejected')
 }
 

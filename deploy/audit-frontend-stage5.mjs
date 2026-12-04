@@ -5,9 +5,11 @@ import { replaceFunction } from './audit-frontend-stage4.mjs'
 
 export function patchStageFive(code, { exact }) {
   // Declarations are hoisted: the archived bundle invokes bootstrap before appended helpers.
-  code += '\nvar claimInFlight,refreshInFlight;'
-  const customer = { customerState:'He',applyCustomerResult:'auditApplyCustomer',refreshCustomer:'auditRefreshCustomer',fetchJsonTimed:'auditJSON',claimCustomer:'Io',readonly:'Zt' }
+  code += '\nvar claimInFlight,refreshInFlight,auditCardShown;'
+  const customer = { customerState:'He',applyCustomerResult:'auditApplyCustomer',refreshCustomer:'auditRefreshCustomer',fetchJsonTimed:'auditJSON',claimCustomer:'Io',readonly:'Zt',
+    shouldAutoShowCard:'Vo',markCardShown:'Ho',cardShown:'auditCardShown' }
   for (const name of ['applyCustomerResult','refreshCustomer']) code += '\n' + sourceFunction('src/composables/useCustomer.js',name,customer)
+  for (const name of ['shouldAutoShowCard','markCardShown']) code = replaceFunction(code, customer[name], sourceFunction('src/composables/useCustomer.js',name,customer))
   code += '\n' + sourceFunction('src/views/SharePage.vue','loadShare',{loadShare:'auditLoadShare',refreshCustomer:'auditRefreshCustomer',showToast:'Ae'})
   code = exact(code,'c0(async()=>{try{const c=await ha();t.value=et(c.data??c)}catch{!a.inviteCode&&!a.customerId&&Ae("获取邀请信息失败")}})', 'c0(auditLoadShare)')
   code = componentFunction(code,'MinePage','B',sourceFunction('src/views/MinePage.vue','refresh',{refresh:'B',refreshCustomer:'auditRefreshCustomer',showToast:'Ae'}))

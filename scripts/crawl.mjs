@@ -13,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const OUT = path.join(ROOT, 'crawled')
 const SITE = 'https://fbi.xdx794.com'
+const SITE_ORIGIN = new URL(SITE).origin
 const APP_VER = '1.1.167'
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1'
@@ -73,7 +74,11 @@ async function downloadFile(page, url, subdir = 'assets') {
     const resp = await page.request.get(abs, { timeout: 30000 })
     if (!resp.ok()) return null
     const buf = await resp.body()
-    const ext = path.extname(new URL(abs).pathname) || (isGif(abs) ? '.gif' : '.bin')
+    const pathExtension = path.extname(new URL(abs).pathname)
+    const contentType = resp.headers()['content-type'] || ''
+    const ext = /^\.html?$/i.test(pathExtension) || /^text\/html\b/i.test(contentType)
+      ? '.html.txt'
+      : pathExtension || (isGif(abs) ? '.gif' : '.bin')
     const name = `${hashStr(abs)}${ext}`
     const dir = path.join(OUT, subdir)
     ensureDir(dir)
@@ -141,8 +146,10 @@ async function main() {
     if (visitedUrls.has(url)) return
     visitedUrls.add(url)
 
-    const isApi = url.includes('/api/') || url.includes('api/v1')
-    const isStatic = url.includes(`/app/${APP_VER}/`) || url.includes(SITE)
+    if (!URL.canParse(url)) return
+    const target = new URL(url)
+    const isApi = target.pathname.includes('/api/') || target.pathname.includes('/api/v1')
+    const isStatic = target.pathname.includes(`/app/${APP_VER}/`) || target.origin === SITE_ORIGIN
 
     if (!isApi && !isAsset(url)) return
 
