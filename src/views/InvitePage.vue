@@ -85,7 +85,7 @@ function openCard() {
 }
 
 function openBiz() {
-  window.open('https://t.me/Ailen99999', '_blank', 'noopener,noreferrer')
+  window.open('https://t.me/xyshouchuliang', '_blank', 'noopener,noreferrer')
 }
 
 async function copyLink() {

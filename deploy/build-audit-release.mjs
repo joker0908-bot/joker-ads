@@ -11,10 +11,18 @@ const config = JSON.parse(fs.readFileSync(path.join(root, 'deploy/audit-release.
 const contract = JSON.parse(fs.readFileSync(path.join(root, 'deploy/audit-source-contract.json')))
 for (const [file, sha] of Object.entries(contract)) assert.equal(digest(fs.readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n')), sha, 'Source contract changed without a runtime patch: ' + file)
 // 菠萝视频改名期冻结：deploy/frontend-boluo.js 是线上已回归验证的当前前端包，
-// 存在时直接作为发布产物，保证部署后前端字节与改名后现状一致。
+// 存在时直接作为发布产物，除下方精确替换的商务联系方式，其余发布字节保持不变。
 const override = path.join(root, 'deploy/frontend-boluo.js')
+// 冻结包仍包含改名前的商务合作地址，只替换这两个入口，不重建旧前端。
+const businessContact = 'https://t.me/xyshouchuliang'
+function updateFrozenBusinessContact(bundle) {
+  const previous = 'https://t.me/Ailen99999'
+  assert.equal(bundle.split(previous).length - 1, 2, '商务合作旧地址必须恰好出现两次')
+  assert.equal(bundle.includes(businessContact), false, '冻结包已包含新地址，请重新核对入口')
+  return bundle.replaceAll(previous, businessContact)
+}
 const code = fs.existsSync(override)
-  ? fs.readFileSync(override, 'utf8')
+  ? updateFrozenBusinessContact(fs.readFileSync(override, 'utf8'))
   : patchAuditFrontend(fs.readFileSync(baseline, 'utf8'), config.stage)
 const frontendSha256 = digest(code)
 const frontend = `index-audit-${config.stage}-${frontendSha256.slice(0, 12)}.js`
