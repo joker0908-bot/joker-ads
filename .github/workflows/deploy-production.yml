@@ -96,6 +96,6 @@ jobs:
             }
           }
           JS
-      - name: Remove runner key files
+      - name: Remove runner SSH files
         if: always()
-        run: rm -f "$RUNNER_TEMP/ad-sync-ssh/id_ed25519" "$RUNNER_TEMP/ad-sync-ssh/known_hosts"
+        run: rm -f "$RUNNER_TEMP/ad-sync-ssh/"{id_ed25519,known_hosts,stdout,stderr}
