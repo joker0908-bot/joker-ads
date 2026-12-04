@@ -83,6 +83,7 @@ jobs:
             assert.equal(receipt.status, 'verified')
             assert.equal(receipt.frontend, local.frontend)
             assert.equal(receipt.frontendSha256, local.frontendSha256)
+            assert.equal(receipt.adminLockSha256, local.adminLockSha256)
             for (const file of local.files) assert.equal(receipt.files.find(f => f.target === file.target)?.sha256, file.sha256, file.target)
             await verifyPublicEntries(receipt)
             return receipt
@@ -91,7 +92,9 @@ jobs:
             try {
               const receipt = await verify()
               if (process.env.SSH_OUTCOME === 'failure') console.log('::warning::SSH 未正常退出，生产回执及公网文件已核对通过')
-              console.log(JSON.stringify({ revision: receipt.revision, deployedAt: receipt.deployedAt, frontendSha256: receipt.frontendSha256 }))
+              console.log(JSON.stringify({ revision: receipt.revision, deployedAt: receipt.deployedAt,
+                frontendSha256: receipt.frontendSha256, adminLockSha256: receipt.adminLockSha256,
+                runtimeChanges: receipt.runtimeChanges }))
               break
             } catch (error) {
               if (attempt === 4) throw error
