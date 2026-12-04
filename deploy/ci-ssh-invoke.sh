@@ -31,7 +31,7 @@ ssh -i "$key" -p "$port" \
   -o UserKnownHostsFile="$known" \
   -o GlobalKnownHostsFile=/dev/null \
   -o ConnectTimeout=20 -o ServerAliveInterval=15 \
-  -o LogLevel=ERROR \
+  -o LogLevel=DEBUG1 \
   "root@${host}" "$GITHUB_SHA" >"$out" 2>"$err"
 code=$?
 set -e
@@ -42,7 +42,27 @@ err = open(sys.argv[2], errors="replace").read()
 out = open(sys.argv[3], errors="replace").read()
 if code == 0:
     sys.exit(0)
-text = err + "\n" + out
+text = "\n".join(line for line in err.splitlines() if not line.startswith("debug")) + "\n" + out
+transport = "尚未确认建立 SSH 连接"
+if re.search(r"^debug1: Connection established\.", err, re.M):
+    transport = "已建立 TCP 连接"
+if re.search(r"^(?:debug1: )?Authenticated to ", err, re.M):
+    transport = "SSH 公钥认证已通过"
+if re.search(r"^debug1: Sending command: ", err, re.M):
+    transport = "SSH 已发送部署命令"
+if re.search(r"^debug1: Exit status " + str(code) + r"\s*$", err, re.M):
+    transport = "远端返回了退出状态"
+
+phases = (
+    "开始核对线上文件",
+    "开始安装生产文件",
+    "开始校验公网入口",
+    "开始写入生产回执",
+)
+phase = next((step for step in reversed(phases) if step in out.splitlines()), None)
+if not phase and re.search(r"^PASS audited release manifest ", out, re.M):
+    phase = "远端已生成发布清单"
+
 def has(pat):
     return re.search(pat, text, re.I) is not None
 if has(r"command not found"):
@@ -52,19 +72,28 @@ elif has(r"invalid format|error in libcrypto|Load key|UNPROTECTED PRIVATE KEY|ba
 elif has(r"Could not resolve|Name or service not known|Temporary failure in name resolution"):
     msg = "主机名无法解析"
 elif has(r"timed out|Operation timed out"):
-    msg = "连接超时。自建 runner 到部署端口没有连通；2026-10-07 成功的那次走的是 GitHub 托管 runner"
+    msg = "连接或远端操作超时"
 elif has(r"Connection refused|Connection reset"):
     msg = "连接被拒绝或中途重置"
 elif has(r"Host key verification failed|REMOTE HOST IDENTIFICATION|No .+ host key is known"):
     msg = "主机密钥与 known_hosts 不一致"
 elif has(r"Permission denied|Authentication failed|Too many authentication"):
     msg = "公钥认证被拒绝"
+elif has(r"Unexpected runtime drift|Expected runtime file missing"):
+    msg = "生产文件与上次回执不一致，部署未覆盖该文件"
+elif has(r"无法识别首页旧跳转脚本|无法识别首页|找不到唯一的|发现未知的旧 iPhone"):
+    msg = "线上入口与已知版本不一致"
+elif has(r"Both application services healthy"):
+    msg = "生产应用未通过服务健康检查"
+elif has(r"线上文件哈希|线上前端哈希|首页仍有旧移动端跳转|旧描述文件应跳到安装说明"):
+    msg = "新版本未通过服务器侧公网检查"
 elif not text.strip():
-    msg = ("远端强制命令以状态 %d 退出，且没有输出。"
-           "服务器上的脚本在 set -e 下用 test 比对 main 的提交号，不一致时原来不打印原因。"
-           "大约 4 秒返回多半是这条；大约 40 秒且无输出，则是两次地址族连接超时被客户端吞掉") % code
+    msg = "部署命令没有可分类的输出"
 else:
     msg = "未分类的客户端或远端错误，退出码 %d" % code
 print("部署 SSH 失败：" + msg, file=sys.stderr)
+print(f"退出码 {code}，连接进度为「{transport}」", file=sys.stderr)
+if phase:
+    print("最后收到的发布进度为「" + phase + "」", file=sys.stderr)
 sys.exit(code if code else 1)
 PY

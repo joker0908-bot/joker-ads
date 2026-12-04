@@ -48,6 +48,7 @@ export function patchIngress(code, shared = false, bundle = false) {
 // 彻底改为服务端注入（/api-proxy/ 注入 token）属架构改造，另起 PR。
 
 async function deploy(revision, out) {
+  console.log('开始核对线上文件')
   assert.match(revision, /^[a-f0-9]{40}$/)
   const manifest = JSON.parse(read(path.join(out, 'manifest.json')))
   const baseline = JSON.parse(read(path.join(root, 'deploy/audit-baseline.json')))
@@ -97,6 +98,7 @@ async function deploy(revision, out) {
   fs.writeFileSync(backup + '/rollback.json', JSON.stringify({ revision, files: operations.map((o, i) => ({ target: o.target, before: o.before ? i + '.before' : null, sticky: o.sticky, beforeSha256: o.before ? sha(o.before) : null, afterSha256: o.sha256 })) }, null, 2), { mode: 0o600 })
   let ingressValidated = false
   try {
+    console.log('开始安装生产文件')
     for (const op of operations) atomic(op.target, op.data)
     for (const op of operations.filter(o => o.target.endsWith('.mjs') || o.target.endsWith('/admin.js'))) execFileSync(process.execPath, ['--check', op.target])
     execFileSync('nginx', ['-t'], { stdio: 'inherit' }); ingressValidated = true
@@ -141,11 +143,13 @@ async function deploy(revision, out) {
     atomic(web + '/assets/' + manifest.frontend, bundle)
     atomic(indexFile, nextIndex)
     atomic(downloadFile, nextDownload)
+    console.log('开始校验公网入口')
     await verifyPublicEntries({ ...manifest, publicEntries })
     for (const op of operations) assert.equal(sha(fs.readFileSync(op.target)), op.sha256, 'Runtime hash ' + op.target)
     const receipt = { ...manifest, revision, deployedAt: new Date().toISOString(), status: 'verified', publicEntries,
       files: operations.map(({ source, target, sha256 }) => ({ source, target, sha256 })) }
     fs.writeFileSync(backup + '/receipt.json', JSON.stringify(receipt, null, 2), { mode: 0o600 })
+    console.log('开始写入生产回执')
     atomic(receiptFile, JSON.stringify(receipt, null, 2) + '\n')
     console.log('DEPLOYED ' + JSON.stringify({ revision, stage: manifest.stage, frontendSha256: manifest.frontendSha256, backup, files: receipt.files.length }))
   } catch (error) {
