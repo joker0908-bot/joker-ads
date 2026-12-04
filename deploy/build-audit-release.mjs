@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { digest, exact, patchAuditFrontend } from './audit-frontend.mjs'
 import { patchFrozenSiteConfig } from './audit-frontend-stage6.mjs'
+import { adminLockSha256 } from './admin-dependencies.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const baseline = process.argv[2]
@@ -32,6 +33,7 @@ fs.mkdirSync(out, { recursive: true })
 fs.writeFileSync(path.join(out, frontend), code)
 const manifest = { schema: 1, stage: config.stage, frontend, frontendSha256,
   sourceDigest: digest(JSON.stringify(contract)),
+  adminLockSha256: adminLockSha256(path.join(root, 'admin')),
   ...(fs.existsSync(override) ? { frozen: true } : {}),
   files: files.map(file => ({ source: file,
     target: file.startsWith('admin/') ? '/opt/ads-king/' + file : '/opt/ads-king/najin-pay-bff.mjs',

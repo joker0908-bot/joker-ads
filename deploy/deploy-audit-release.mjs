@@ -6,7 +6,9 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { hashBytes as sha, iosDownloadPath, patchIosDownload, patchLegacyIosProfileLocation, patchProductionIndex, verifyPublicEntries } from './production-entry.mjs'
+import { adminLockSha256, stageAdminDependencies, verifyAdmin } from './admin-dependencies.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const adminDir = '/opt/ads-king/admin'
 const read = file => fs.readFileSync(file, 'utf8')
 function atomic(file, data, mode = 0o644) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -42,11 +44,11 @@ export function patchIngress(code, shared = false, bundle = false) {
   return code
 }
 
-export function planRuntimeChanges(operations) {
+export function planRuntimeChanges(operations, adminDependenciesChanged = false) {
   const changed = operations.filter(op => !op.before?.equals(Buffer.from(op.data)))
   const services = []
   if (changed.some(op => op.target === '/opt/ads-king/najin-pay-bff.mjs')) services.push('najin-pay')
-  if (changed.some(op => /^\/opt\/ads-king\/admin\/(server\.mjs|lib\/.+\.mjs)$/.test(op.target))) services.push('ads-king-admin')
+  if (adminDependenciesChanged || changed.some(op => /^\/opt\/ads-king\/admin\/(server\.mjs|lib\/.+\.mjs)$/.test(op.target))) services.push('ads-king-admin')
   return { changed, services, ingress: changed.some(op => op.target.endsWith('.conf')) }
 }
 
@@ -77,6 +79,10 @@ async function deploy(revision, out) {
   console.log('开始核对线上文件')
   assert.match(revision, /^[a-f0-9]{40}$/)
   const manifest = JSON.parse(read(path.join(out, 'manifest.json')))
+  const sourceAdmin = path.join(root, 'admin')
+  assert.match(manifest.adminLockSha256, /^[a-f0-9]{64}$/)
+  assert.equal(adminLockSha256(sourceAdmin), manifest.adminLockSha256, '后台依赖锁文件与发布清单不一致')
+  const adminDependenciesChanged = adminLockSha256(adminDir) !== manifest.adminLockSha256
   const baseline = JSON.parse(read(path.join(root, 'deploy/audit-baseline.json')))
   const web = '/www/wwwroot/b12sl5x.cn', receiptFile = web + '/deployment.json'
   const previous = JSON.parse(read(receiptFile))
@@ -104,7 +110,9 @@ async function deploy(revision, out) {
     else assert.equal(expected[item.target], undefined, 'Expected runtime file missing: ' + item.target)
     item.sha256 = sha(item.data)
   }
-  const { changed, services, ingress } = planRuntimeChanges(operations)
+  const { changed, services, ingress } = planRuntimeChanges(operations, adminDependenciesChanged)
+  const runtimeChanges = { filesChanged: changed.length, adminDependenciesInstalled: adminDependenciesChanged,
+    restarted: services, nginxReloaded: ingress }
   const indexFile = web + '/index.html', index = read(indexFile)
   const downloadFile = web + iosDownloadPath + 'index.html', download = read(downloadFile)
   const nextIndex = patchProductionIndex(index, previous.frontend, manifest.frontend)
@@ -121,7 +129,8 @@ async function deploy(revision, out) {
   if (previous.revision === revision && previous.status === 'verified' &&
       previous.frontendSha256 === manifest.frontendSha256 && previous.sourceDigest === manifest.sourceDigest &&
       previous.forcedCommandSha256 === forcedCommand.sha256 && !forcedCommand.target &&
-      !changed.length && assetExists && nextIndex === index && nextDownload === download) {
+      previous.adminLockSha256 === manifest.adminLockSha256 &&
+      !adminDependenciesChanged && !changed.length && assetExists && nextIndex === index && nextDownload === download) {
     await verifyPublicEntries({ ...manifest, publicEntries })
     console.log('已核对当前生产回执，跳过重复发布')
     return
@@ -136,11 +145,16 @@ async function deploy(revision, out) {
   if (fs.existsSync(publishedFile)) fs.writeFileSync(backup + '/published.before.json', fs.readFileSync(publishedFile), { mode: 0o600 })
   fs.writeFileSync(backup + '/rollback.json', JSON.stringify({ revision, files: operations.map((o, i) => ({ target: o.target, before: o.before ? i + '.before' : null, sticky: o.sticky, beforeSha256: o.before ? sha(o.before) : null, afterSha256: o.sha256 })) }, null, 2), { mode: 0o600 })
   const applied = []
+  let adminDependencies
   let ingressValidated = false
   let restarted = false
   let indexWritten = false
   let downloadWritten = false
   try {
+    if (adminDependenciesChanged) {
+      console.log('开始隔离安装并验收后台依赖')
+      adminDependencies = stageAdminDependencies(sourceAdmin, adminDir, backup)
+    }
     console.log('开始安装生产文件')
     for (const op of changed) {
       atomic(op.target, op.data)
@@ -149,12 +163,13 @@ async function deploy(revision, out) {
     for (const op of changed.filter(o => o.target.endsWith('.mjs') || o.target.endsWith('/admin.js'))) execFileSync(process.execPath, ['--check', op.target])
     if (ingress) execFileSync('nginx', ['-t'], { stdio: 'inherit' })
     ingressValidated = true
+    adminDependencies?.activate()
     if (services.length) {
       restarted = true
       execFileSync('systemctl', ['restart', ...services])
     }
     if (ingress) execFileSync('systemctl', ['reload', 'nginx'])
-    console.log('已处理生产运行文件 ' + JSON.stringify({ filesChanged: changed.length, restarted: services, nginxReloaded: ingress }))
+    console.log('已处理生产运行文件 ' + JSON.stringify(runtimeChanges))
     let healthy = false
     for (let i = 0; i < 40; i++) {
       try { healthy = (await fetch('http://127.0.0.1:8790/health')).ok && (await fetch('http://127.0.0.1:8787/pay-bff/health')).ok } catch {}
@@ -162,9 +177,7 @@ async function deploy(revision, out) {
       await new Promise(r => setTimeout(r, 200))
     }
     assert.ok(healthy, 'Both application services healthy')
-    execFileSync(process.execPath, [path.join(root, 'scripts/test-audit-security.mjs')], { stdio: 'inherit', env: { ...process.env, AUDIT_ADMIN_DIR: '/opt/ads-king/admin' } })
-    execFileSync(process.execPath, [path.join(root, 'scripts/test-ad-sync.mjs')], { stdio: 'inherit', env: { ...process.env, AD_SYNC_ADMIN_DIR: '/opt/ads-king/admin', AD_SYNC_BROWSER_BUNDLE: '' } })
-    execFileSync(process.execPath, [path.join(root, 'scripts/test-audit-config.mjs')], { stdio: 'inherit', env: { ...process.env, AUDIT_ADMIN_DIR: '/opt/ads-king/admin' } })
+    if (!adminDependenciesChanged && changed.some(op => op.target.startsWith(adminDir + '/'))) verifyAdmin(adminDir)
     const newOrder = await fetch('https://b12sl5x.cn/pay-bff/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     assert.equal(newOrder.status, 503)
     assert.equal((await newOrder.json()).code, 'PAYMENT_DISABLED')
@@ -208,15 +221,18 @@ async function deploy(revision, out) {
       atomic(forcedCommand.target, forcedCommand.data, forcedCommand.mode)
       assert.equal(sha(read(forcedCommand.target)), forcedCommand.sha256)
     }
+    adminDependencies?.commitLock()
+    assert.equal(adminLockSha256(adminDir), manifest.adminLockSha256, '线上后台锁文件哈希')
     const receipt = { ...manifest, revision, deployedAt: new Date().toISOString(), status: 'verified', publicEntries,
       forcedCommandSha256: forcedCommand.sha256,
-      runtimeChanges: { filesChanged: changed.length, restarted: services, nginxReloaded: ingress },
+      runtimeChanges,
       files: operations.map(({ source, target, sha256 }) => ({ source, target, sha256 })) }
     fs.writeFileSync(backup + '/receipt.json', JSON.stringify(receipt, null, 2), { mode: 0o600 })
     console.log('开始写入生产回执')
     atomic(receiptFile, JSON.stringify(receipt, null, 2) + '\n')
     console.log('DEPLOYED ' + JSON.stringify({ revision, stage: manifest.stage, frontendSha256: manifest.frontendSha256, backup, files: receipt.files.length }))
   } catch (error) {
+    adminDependencies?.rollback()
     for (const op of applied.reverse()) {
       if (op.sticky && ingressValidated) {
         if (op.rollbackData !== undefined) atomic(op.target, op.rollbackData)
@@ -234,6 +250,8 @@ async function deploy(revision, out) {
     }
     console.error('ROLLED BACK application files; validated payment/proxy/data safety changes retained. Backup: ' + backup)
     throw error
+  } finally {
+    adminDependencies?.cleanup()
   }
 }
 if (process.argv[2] === '--deploy') await deploy(process.argv[3], path.resolve(process.argv[4]))

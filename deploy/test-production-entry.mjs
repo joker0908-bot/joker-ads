@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { adminLockSha256, stageAdminDependencies } from './admin-dependencies.mjs'
 import { planRuntimeChanges } from './deploy-audit-release.mjs'
 import {
   hashBytes, iosDownloadPath, legacyIosProfilePath, patchIosDownload, patchLegacyIosProfileLocation,
@@ -16,6 +19,51 @@ assert.deepEqual(planRuntimeChanges(runtimeOps), { changed: runtimeOps.slice(1, 
 assert.deepEqual(planRuntimeChanges(runtimeOps.map(op => ({ ...op, data: op.before.toString() }))), { changed: [], services: [], ingress: false })
 assert.deepEqual(planRuntimeChanges([{ ...runtimeOps[0], data: '新版本' }, { ...runtimeOps[3], data: '新配置' }]).services, ['najin-pay'])
 assert.equal(planRuntimeChanges([{ ...runtimeOps[3], data: '新配置' }]).ingress, true)
+
+const depsFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-deps-test-'))
+try {
+  const source = path.join(depsFixture, 'source')
+  const live = path.join(depsFixture, 'live')
+  const backup = path.join(depsFixture, 'backup')
+  for (const dir of [source, live, backup]) fs.mkdirSync(dir)
+  for (const name of ['lib', 'public']) fs.mkdirSync(path.join(source, name))
+  fs.writeFileSync(path.join(source, 'server.mjs'), '')
+  fs.mkdirSync(path.join(live, 'node_modules'))
+  const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8')
+  const write = (dir, name, data) => fs.writeFileSync(path.join(dir, name), data)
+  write(live, 'node_modules/version', '旧依赖')
+  write(live, 'package.json', '旧清单')
+  write(live, 'package-lock.json', '旧锁')
+  write(source, 'package.json', '新清单')
+  write(source, 'package-lock.json', '旧锁')
+  const plan = (ops = []) => planRuntimeChanges(ops, adminLockSha256(source) !== adminLockSha256(live))
+  assert.deepEqual(plan(), { changed: [], services: [], ingress: false })
+  write(source, 'package-lock.json', '新锁')
+  assert.deepEqual(plan(), { changed: [], services: ['ads-king-admin'], ingress: false })
+  assert.deepEqual(plan(runtimeOps).services, ['ads-king-admin'])
+
+  assert.throws(() => stageAdminDependencies(source, live, backup, () => { throw new Error('隔离验收失败') }), /隔离验收失败/)
+  assert.equal(read(live, 'node_modules/version'), '旧依赖')
+  assert.deepEqual(fs.readdirSync(depsFixture).sort(), ['backup', 'live', 'source'])
+
+  const staged = stageAdminDependencies(source, live, backup, candidate => {
+    fs.mkdirSync(path.join(candidate, 'node_modules'))
+    write(candidate, 'node_modules/version', '新依赖')
+  })
+  staged.activate()
+  assert.equal(read(live, 'node_modules/version'), '新依赖')
+  assert.equal(read(live, 'package.json'), '新清单')
+  assert.equal(read(live, 'package-lock.json'), '旧锁')
+  staged.commitLock()
+  assert.deepEqual(plan(), { changed: [], services: [], ingress: false })
+  staged.rollback()
+  staged.cleanup()
+  assert.equal(read(live, 'node_modules/version'), '旧依赖')
+  assert.equal(read(live, 'package.json'), '旧清单')
+  assert.equal(read(live, 'package-lock.json'), '旧锁')
+} finally {
+  fs.rmSync(depsFixture, { recursive: true, force: true })
+}
 
 const oldFrontend = 'index-before.js'
 const frontend = 'index-after.js'

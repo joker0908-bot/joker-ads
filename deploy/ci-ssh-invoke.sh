@@ -41,7 +41,7 @@ code = int(sys.argv[1])
 err = open(sys.argv[2], errors="replace").read()
 out = open(sys.argv[3], errors="replace").read()
 if code == 0:
-    for marker in ("开始安装发布编译依赖", "已核对当前生产回执，跳过重复发布"):
+    for marker in ("开始安装发布编译依赖", "开始隔离安装并验收后台依赖", "已核对当前生产回执，跳过重复发布"):
         if marker in out.splitlines():
             print(marker)
     sys.exit(0)
@@ -59,6 +59,7 @@ if re.search(r"^debug1: Exit status " + str(code) + r"\s*$", err, re.M):
 phases = (
     "开始安装发布编译依赖",
     "开始核对线上文件",
+    "开始隔离安装并验收后台依赖",
     "开始安装生产文件",
     "开始校验公网入口",
     "开始写入生产回执",
@@ -77,6 +78,8 @@ elif has(r"Could not resolve|Name or service not known|Temporary failure in name
     msg = "主机名无法解析"
 elif phase == "开始安装发布编译依赖" and has(r"ETIMEDOUT|EAI_AGAIN|ECONNRESET|ECONNREFUSED"):
     msg = "生产端 npm 安装编译依赖时网络读取失败"
+elif phase == "开始隔离安装并验收后台依赖":
+    msg = "后台依赖隔离安装或验收未通过，尚未切换生产依赖"
 elif has(r"timed out|Operation timed out"):
     msg = "连接或远端操作超时"
 elif has(r"Connection refused|Connection reset"):
