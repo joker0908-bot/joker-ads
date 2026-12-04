@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { lookup } from 'node:dns'
+import dns from 'node:dns/promises'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
@@ -110,18 +110,9 @@ function isIpUrl(u) {
   try { return /^\d{1,3}(\.\d{1,3}){3}$/.test(new URL(u).hostname) } catch { return false }
 }
 
-function httpGet(url, { headers = {}, timeout = FETCH_MS, stream = false, maxBytes = MAX_BODY_BYTES, lookup } = {}) {
+function readUpstream(open, { timeout = FETCH_MS, stream = false, maxBytes = MAX_BODY_BYTES } = {}) {
   return new Promise((resolve, reject) => {
-    let u
-    try { u = new URL(url) } catch { return reject(httpError(502, 'upstream', '加载失败，请检查网络后重试')) }
-    const mod = u.protocol === 'http:' ? http : https
-    const req = mod.request(u, {
-      method: 'GET',
-      lookup,
-      agent: lookup ? mediaProxyAgents.get(mod) : undefined,
-      rejectUnauthorized: !isIpUrl(u),
-      headers: { 'User-Agent': UA, ...headers },
-    }, (res) => {
+    const req = open((res) => {
       if (stream) return resolve(res)
       const chunks = []
       let received = 0
@@ -145,6 +136,17 @@ function httpGet(url, { headers = {}, timeout = FETCH_MS, stream = false, maxByt
     req.on('error', () => reject(httpError(502, 'upstream', '加载失败，请检查网络后重试')))
     req.end()
   })
+}
+
+function httpGet(url, options = {}) {
+  let u
+  try { u = new URL(url) } catch { return Promise.reject(httpError(502, 'upstream', '加载失败，请检查网络后重试')) }
+  const mod = u.protocol === 'http:' ? http : https
+  return readUpstream(onResponse => mod.request(u, {
+    method: 'GET',
+    rejectUnauthorized: !isIpUrl(u),
+    headers: { 'User-Agent': UA, ...options.headers },
+  }, onResponse), options)
 }
 
 function decryptCipher(cipher) {
@@ -415,22 +417,43 @@ for (const [address, prefix] of [
 const globalIpv6 = new BlockList()
 globalIpv6.addSubnet('2000::', 3, 'ipv6')
 const reservedIpv6 = new BlockList()
+reservedIpv6.addSubnet('2001::', 32, 'ipv6')
 reservedIpv6.addSubnet('2001:db8::', 32, 'ipv6')
+reservedIpv6.addSubnet('2002::', 16, 'ipv6')
 
 function isPublicMediaAddress(address, family) {
   if (family === 4) return !blockedIpv4.check(address)
   return family === 6 && globalIpv6.check(address, 'ipv6') && !reservedIpv6.check(address, 'ipv6')
 }
 
-// 在实际连接时筛选解析结果，避免校验域名后再次解析到非公网地址。
-function lookupPublicMedia(host, options, callback) {
-  lookup(host, { ...options, all: true }, (error, results) => {
-    if (error) return callback(error)
-    const allowed = results.filter(({ address, family }) => isPublicMediaAddress(address, family))
-    if (!allowed.length) return callback(httpError(403, 'forbidden', '该视频暂不可用'))
-    if (options.all) return callback(null, allowed)
-    callback(null, allowed[0].address, allowed[0].family)
+async function getPublicMedia(url) {
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const addresses = await dns.lookup(host, { all: true }).catch(() => {
+    throw httpError(502, 'upstream', '加载失败，请检查网络后重试')
   })
+  const peers = addresses.filter(({ address, family }) => isPublicMediaAddress(address, family))
+  if (!peers.length) throw httpError(403, 'forbidden', '该视频暂不可用')
+  const mod = url.protocol === 'http:' ? http : https
+  let error
+  for (const { address, family } of peers.slice(0, 2)) {
+    try {
+      // 只把验证过的数值 IP 用作连接地址，原域名继续用于 Host 与 TLS。
+      return await readUpstream(onResponse => mod.request({
+        hostname: address,
+        family,
+        port: url.port,
+        path: url.pathname + url.search,
+        method: 'GET',
+        agent: mediaProxyAgents.get(mod),
+        servername: isIP(host) ? '' : host,
+        rejectUnauthorized: !isIpUrl(url),
+        headers: { Host: url.host, 'User-Agent': UA },
+      }, onResponse), { maxBytes: MAX_MEDIA_BYTES })
+    } catch (e) {
+      error = e
+    }
+  }
+  throw error
 }
 
 function allowedProxyUrl(raw) {
@@ -447,7 +470,7 @@ function allowedProxyUrl(raw) {
 export async function proxyMedia(target, res) {
   const u = allowedProxyUrl(target)
   if (!u) throw httpError(403, 'forbidden', '该视频暂不可用')
-  const upstream = await httpGet(u.href, { maxBytes: MAX_MEDIA_BYTES, lookup: lookupPublicMedia })
+  const upstream = await getPublicMedia(u)
   const text = upstream.body.toString('utf8')
   const isM3u8 = /m3u8|mpegurl/i.test(String(upstream.headers['content-type'] || ''))
     || text.startsWith('#EXTM3U')
