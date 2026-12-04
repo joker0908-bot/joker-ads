@@ -167,7 +167,7 @@ function onService(name) {
   else if (name === '分享邀请' || name === '邀请好友' || name === '分享推广') router.push('/my/shareApp')
   else if (name === '我的福利') router.push('/myBenefits')
   else if (name === '商务合作') {
-    window.open('https://t.me/Ailen99999', '_blank', 'noopener,noreferrer')
+    window.open('https://t.me/xyshouchuliang', '_blank', 'noopener,noreferrer')
   }
   else showToast(`${name}暂未开放`)
 }
