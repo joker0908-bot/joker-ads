@@ -21,7 +21,13 @@ jobs:
       - name: Live frontend features and brand check
         run: node scripts/verify-frontend-live-build.mjs
       - name: Reproduce and check the actual VPS build
+        env:
+          AUDIT_BUNDLE_OUT: ${{ runner.temp }}/audit-release
         run: python3 deploy/verify-bundled-production.py
+      - name: Verify runtime patch in the actual release bundle
+        env:
+          AUDIT_BUNDLE_OUT: ${{ runner.temp }}/audit-release
+        run: node scripts/test-audit-runtime.mjs
       - run: node scripts/verify-android-bridge.mjs
       - name: Admin deploy-time regressions and live-route smoke tests
         run: |

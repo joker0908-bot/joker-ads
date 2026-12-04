@@ -21,6 +21,7 @@ def module(name):
 
 nav = module('patch-production-nav')
 entry = module('migrate-production-entry')
+subprocess.run(['node', str(directory / 'test-production-entry.mjs')], check=True)
 with tempfile.TemporaryDirectory(prefix='joker-reproduce-') as temp:
     root = Path(temp)
     baseline = root / 'nav/baseline'
