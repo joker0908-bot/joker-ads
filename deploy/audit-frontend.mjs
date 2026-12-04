@@ -10,6 +10,8 @@ import { patchStageFour } from './audit-frontend-stage4.mjs'
 import { patchStageFive } from './audit-frontend-stage5.mjs'
 import { patchStageSix } from './audit-frontend-stage6.mjs'
 
+export { parse }
+
 export const digest = data => crypto.createHash('sha256').update(data).digest('hex')
 export function exact(code, before, after) {
   assert.equal(code.split(before).length, 2, 'Expected exactly one patch target: ' + before.slice(0, 100))

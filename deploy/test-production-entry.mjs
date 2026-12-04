@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { planRuntimeChanges } from './deploy-audit-release.mjs'
 import {
   hashBytes, iosDownloadPath, legacyIosProfilePath, patchIosDownload, patchLegacyIosProfileLocation,
   patchProductionIndex, productionOrigin, verifyPublicEntries,
 } from './production-entry.mjs'
+
+const runtimeOps = [
+  { target: '/opt/ads-king/najin-pay-bff.mjs', before: Buffer.from('同一版本'), data: '同一版本' },
+  { target: '/opt/ads-king/admin/lib/live.mjs', before: Buffer.from('旧版本'), data: '新版本' },
+  { target: '/opt/ads-king/admin/public/admin.js', before: Buffer.from('旧版本'), data: '新版本' },
+  { target: '/www/server/panel/vhost/nginx/b12sl5x.cn.conf', before: Buffer.from('同一版本'), data: '同一版本' },
+]
+assert.deepEqual(planRuntimeChanges(runtimeOps), { changed: runtimeOps.slice(1, 3), services: ['ads-king-admin'], ingress: false })
+assert.deepEqual(planRuntimeChanges(runtimeOps.map(op => ({ ...op, data: op.before.toString() }))), { changed: [], services: [], ingress: false })
+assert.deepEqual(planRuntimeChanges([{ ...runtimeOps[0], data: '新版本' }, { ...runtimeOps[3], data: '新配置' }]).services, ['najin-pay'])
+assert.equal(planRuntimeChanges([{ ...runtimeOps[3], data: '新配置' }]).ingress, true)
 
 const oldFrontend = 'index-before.js'
 const frontend = 'index-after.js'

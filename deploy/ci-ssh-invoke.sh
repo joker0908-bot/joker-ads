@@ -54,6 +54,7 @@ if re.search(r"^debug1: Exit status " + str(code) + r"\s*$", err, re.M):
     transport = "远端返回了退出状态"
 
 phases = (
+    "开始安装发布编译依赖",
     "开始核对线上文件",
     "开始安装生产文件",
     "开始校验公网入口",
@@ -71,6 +72,8 @@ elif has(r"invalid format|error in libcrypto|Load key|UNPROTECTED PRIVATE KEY|ba
     msg = "私钥无法加载（格式或文件权限）"
 elif has(r"Could not resolve|Name or service not known|Temporary failure in name resolution"):
     msg = "主机名无法解析"
+elif phase == "开始安装发布编译依赖" and has(r"ETIMEDOUT|EAI_AGAIN|ECONNRESET|ECONNREFUSED"):
+    msg = "生产端 npm 安装编译依赖时网络读取失败"
 elif has(r"timed out|Operation timed out"):
     msg = "连接或远端操作超时"
 elif has(r"Connection refused|Connection reset"):
