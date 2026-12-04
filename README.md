@@ -292,18 +292,25 @@ gradle -p android --no-daemon assembleRelease assembleDebug testDebugUnitTest li
 - 权限：`contents: read`；并发组 `joker-ads-production`，`cancel-in-progress: false`。
 - 环境：`production`，`url: https://b12sl5x.cn`；`timeout-minutes: 15`。
 - 步骤：
-  1. checkout + setup-node（`node-version: '20'`，缓存 `admin/package-lock.json`）
+  1. checkout + setup-node（`node-version: '20'`，按 `admin/package-lock.json` 和 `deploy/package-lock.json` 缓存依赖）
   2. `npm ci --prefix admin --no-audit --no-fund`
-  3. `npm ci --ignore-scripts --no-audit --no-fund`
+  3. `npm ci --prefix deploy --ignore-scripts --no-audit --no-fund`（安装发布包的编译依赖）
   4. `node scripts/test-audit-security.mjs`（安全与支付隔离回归）
   5. `node scripts/test-ad-sync.mjs`（真实后台增改删/发布 API 演练）
   6. `node scripts/test-audit-config.mjs`（原子快照故障与中断回归）
-  7. `python3 deploy/verify-bundled-production.py`（`AUDIT_BUNDLE_OUT=${{ runner.temp }}/audit-release`，复现精确生产构建）
-  8. `node scripts/test-audit-runtime.mjs`（播放器竞态回归）
-  9. 通过受限生产密钥 SSH 部署：`ssh -i … -p 32356 -o BatchMode=yes -o StrictHostKeyChecking=yes … root@107.149.129.35 "$GITHUB_SHA"`，密钥落 `$RUNNER_TEMP/ad-sync-ssh/`（`umask 077`）
-  10. 校验公开部署回执：拉取 `https://b12sl5x.cn/deployment.json`，断言 `status === 'verified'`、`revision === $GITHUB_SHA`，并比对本地 `audit-release/manifest.json` 的前端哈希（片段中为 `receipt.frontendSha256` 与本地 manifest 比较，后续断言行在材料中被截断）
+  7. 跑后台路由与旧快照迁移检查，再用 `python3 deploy/verify-bundled-production.py` 复现生产构建（`AUDIT_BUNDLE_OUT=${{ runner.temp }}/audit-release`）。
+  8. 用 `node scripts/test-audit-runtime.mjs` 检查源码与适用的实际发布产物。
+  9. 用受限生产密钥通过 SSH 提交当前 `GITHUB_SHA`。生产强制命令核对 `main`、获取部署锁、安装编译依赖、构建并执行发布。临时 SSH 文件权限为 `umask 077`，由工作流清理。
+  10. 核对生产回执的修订号、状态、前端和运行文件的哈希，再验证公网首页、下载入口及前端文件。只有本次修订的回执与公网字节都通过，部署任务才成功。
 
-> 部署以「VPS 上正在运行的版本」为准，部署回执 `deployment.json` 作为生产验证凭据。部署主机为 `107.149.129.35`，端口 `32356`。
+  > 部署以 VPS 正在运行的版本为准。维护细节见[生产记录](deploy/PRODUCTION.md)，线上版本见[生产部署回执](https://b12sl5x.cn/deployment.json)。
+
+#### 2026-12-05 生产发布退出码 146
+
+- **根因**。#35 的两次自动部署与 #36 的自动部署均完成 SSH 公钥认证和源码解包。生产端原先运行整仓 `npm ci`，在读取发布构建用不到的 `hls.js` 时出现 `read ETIMEDOUT`。生产 npm 日志记录退出值 `-110`，转为 8 位退出码后在 Actions 显示为 `146`。[#35 失败重试](https://github.com/joker0908-bot/joker-ads/actions/runs/47342635269/job/145089819270) · [#36 失败任务](https://github.com/joker0908-bot/joker-ads/actions/runs/47362678615/job/145145751615)
+- **修复**。生产和部署工作流使用 `deploy/package-lock.json`，发布构建只安装 Babel 解析器及其三个传递依赖。生产安装优先使用缓存，对暂时性网络失败做有界重试。发布及回滚按运行文件差异决定动作。后台服务端代码、支付脚本和 Nginx 配置分别对应本服务的重启或重载，纯静态文件变化只切换对应文件。已验证的同一修订重新核对公网回执后跳过重复发布。[PR #38](https://github.com/joker0908-bot/joker-ads/pull/38)
+- **首次线上验收**。12 月 5 日 02:04:02（新加坡时间），#38 自动部署的 SSH 和公网核验均通过。回执为 `ea04a7765ecf62aca661ec2127fe6a20c3babf50`，记录新强制命令 SHA-256 为 `a5a8f2fa46cd50c855754d7bd03f369f84817308835a069ab34c4d094a883b03`，`runtimeChanges` 为 `filesChanged: 0`、`restarted: []`、`nginxReloaded: false`。生产前端仍是 `index-audit-6-9317e9d9966f.js`，旧强制命令已备份。没有重发 #35。[首次自动部署](https://github.com/joker0908-bot/joker-ads/actions/runs/47393461543/job/145252652204)
+- **新强制命令复验**。02:05:50，同一修订再次通过真实 SSH 链路。日志显示「开始安装发布编译依赖」和「已核对当前生产回执，跳过重复发布」。公网校验通过，回执的 `deployedAt` 仍为 02:04:02。[复验任务](https://github.com/joker0908-bot/joker-ads/actions/runs/47393461543/job/145254171907) · [生产部署回执](https://b12sl5x.cn/deployment.json)
 
 ### 7.3 其他流程
 
