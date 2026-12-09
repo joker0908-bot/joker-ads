@@ -19,7 +19,7 @@ concurrency:
 jobs:
   merge-gate:
     name: merge-gate
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux, x64, personal-e-joker-ads]
     timeout-minutes: 10
     permissions:
       contents: write # 直接合并（绑定 head sha）
