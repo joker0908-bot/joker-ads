@@ -1,8 +1,7 @@
+# 日常 PR / main 验证与 Android APK 测试已迁移至 Personal-E 独立 Forgejo (.forgejo/workflows/ci.yml)。
+# 本文件仅保留 workflow_dispatch 手动应急入口；deploy-production.yml 仍负责公网 VPS 部署。
 name: Verify server deployment and APK
 on:
-  pull_request:
-  push:
-    branches: [main, fix/server-nav-four-tabs]
   workflow_dispatch:
 permissions:
   contents: read

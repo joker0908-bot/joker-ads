@@ -1,0 +1,130 @@
+name: Personal Forgejo CI
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  changes:
+    name: Shard path filter
+    runs-on: personal-e-joker-ads-ci
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base=""
+          if [[ "$REF_NAME" == refs/heads/pr-* ]] && git rev-parse --verify origin/main >/dev/null 2>&1; then
+            base="$(git merge-base origin/main HEAD)"
+          elif [[ -n "${PUSH_BEFORE:-}" && "${PUSH_BEFORE:-}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            base="$(git rev-parse HEAD^)"
+          fi
+
+          if [[ -z "$base" ]]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "$base" HEAD)
+          printf '%s\n' "$changed"
+          web=false; android=false
+          if printf '%s\n' "$changed" | grep -Eq '^(\.forgejo/workflows/ci\.yml|\.github/workflows/verify\.yml|src/|public/|admin/|scripts/|deploy/|package(-lock)?\.json|vite\.config\.js|index\.html|wrangler\.toml)'; then
+            web=true
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/verify\.yml|android/)'; then
+            android=true
+          fi
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: SBQB Required Gate
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
+    runs-on: personal-e-joker-ads-ci
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify bundle, security, routes and migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          node scripts/verify-frontend-live-build.mjs
+          audit_out="$(mktemp -d "${RUNNER_TEMP:-/tmp}/joker-ads-audit.XXXXXXXX")"
+          trap 'rm -rf -- "$audit_out"' EXIT
+          AUDIT_BUNDLE_OUT="$audit_out" python3 deploy/verify-bundled-production.py
+          AUDIT_BUNDLE_OUT="$audit_out" node scripts/test-audit-runtime.mjs
+          node scripts/verify-android-bridge.mjs
+          npm ci --prefix admin --no-audit --no-fund
+          node scripts/test-audit-security.mjs
+          node scripts/test-ad-sync.mjs
+          node scripts/test-audit-config.mjs
+          node scripts/test-live-routes.mjs
+          node scripts/test-live-migration.mjs
+
+  android:
+    name: Android package
+    needs: changes
+    if: ${{ needs.changes.outputs.android == 'true' }}
+    runs-on: personal-e-joker-ads-ci
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify Android package
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.workers.max=4 -Xmx3072m"
+        run: |
+          set -euo pipefail
+          gradle -p android --no-daemon --max-workers=4 assembleRelease assembleDebug testDebugUnitTest lintRelease
+          test -s android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+
+  required:
+    name: Forgejo Gate Summary
+    needs: [changes, verify, android]
+    if: ${{ always() }}
+    runs-on: personal-e-joker-ads-ci
+    timeout-minutes: 5
+    steps:
+      - name: Require selected shards to succeed
+        shell: bash
+        env:
+          CHANGES_RES: ${{ needs.changes.result }}
+          NEED_WEB: ${{ needs.changes.outputs.web }}
+          NEED_ANDROID: ${{ needs.changes.outputs.android }}
+          WEB_RES: ${{ needs.verify.result }}
+          ANDROID_RES: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          printf 'changes=%s web=%s android=%s\n' "$CHANGES_RES" "$WEB_RES" "$ANDROID_RES"
+          [[ "$CHANGES_RES" == "success" ]]
+          if [[ "$NEED_WEB" == "true" ]]; then [[ "$WEB_RES" == "success" ]]; else [[ "$WEB_RES" == "skipped" ]]; fi
+          if [[ "$NEED_ANDROID" == "true" ]]; then [[ "$ANDROID_RES" == "success" ]]; else [[ "$ANDROID_RES" == "skipped" ]]; fi
