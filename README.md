@@ -143,9 +143,11 @@
 ```
 .
 ├─ .env.production                  # 生产环境变量
+├─ .forgejo/
+│  └─ workflows/ci.yml              # Personal-E Forgejo 日常校验与 APK 构建入口（见 docs/change-records/2026-12-10-forgejo-ci.md）
 ├─ .github/
 │  ├─ copilot-instructions.md       # Copilot 协作说明
-│  └─ workflows/{verify,deploy-production}.yml
+│  └─ workflows/{verify,deploy-production}.yml  # verify.yml 已收窄为 workflow_dispatch；deploy-production.yml 负责 VPS 发布
 ├─ AGENTS.md                        # AI Agent 中文语言规范（CR7）
 ├─ admin/                           # 管理后台（Node 服务 + 静态 UI + 数据 + 库）
 │  ├─ data/{draft,live}/            # 双份站点配置
