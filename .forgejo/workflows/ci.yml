@@ -99,9 +99,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and verify Android package
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.workers.max=4 -Xmx3072m"
         run: |
           set -euo pipefail
-          gradle -p android --no-daemon assembleRelease assembleDebug testDebugUnitTest lintRelease
+          gradle -p android --no-daemon --max-workers=4 assembleRelease assembleDebug testDebugUnitTest lintRelease
           test -s android/app/build/outputs/apk/release/app-release-unsigned.apk
           test -s android/app/build/outputs/apk/debug/app-debug.apk
 
