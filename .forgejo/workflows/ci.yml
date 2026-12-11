@@ -128,3 +128,53 @@ jobs:
           [[ "$CHANGES_RES" == "success" ]]
           if [[ "$NEED_WEB" == "true" ]]; then [[ "$WEB_RES" == "success" ]]; else [[ "$WEB_RES" == "skipped" ]]; fi
           if [[ "$NEED_ANDROID" == "true" ]]; then [[ "$ANDROID_RES" == "success" ]]; else [[ "$ANDROID_RES" == "skipped" ]]; fi
+
+  package:
+    name: Package and publish artifacts
+    needs: [required]
+    if: ${{ needs.required.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    runs-on: personal-e-joker-ads-ci
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build deliverable archives and publish to Forgejo Package Registry
+        shell: bash
+        env:
+          PERSONAL_PKG_TOKEN: ${{ secrets.PERSONAL_PKG_TOKEN }}
+          GRADLE_OPTS: "-Dorg.gradle.workers.max=4 -Xmx3072m"
+        run: |
+          set -euo pipefail
+          test -n "${PERSONAL_PKG_TOKEN:-}"
+          stage_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/joker-ads-pkg.XXXXXXXX")"
+          verify_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/joker-ads-verify.XXXXXXXX")"
+          trap 'rm -rf -- "$stage_dir" "$verify_dir"' EXIT
+
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          web_archive="joker-ads-web-${GITHUB_SHA}.tar.gz"
+          tar -czf "${stage_dir}/${web_archive}" dist
+          (cd "$stage_dir" && sha256sum "${web_archive}" > "${web_archive}.sha256")
+
+          gradle -p android --no-daemon --max-workers=4 assembleRelease assembleDebug
+          test -s android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+          apk_archive="joker-ads-android-${GITHUB_SHA}.tar.gz"
+          tar -czf "${stage_dir}/${apk_archive}" -C android/app/build/outputs/apk release/app-release-unsigned.apk debug/app-debug.apk
+          (cd "$stage_dir" && sha256sum "${apk_archive}" > "${apk_archive}.sha256")
+
+          pkg_base="http://127.0.0.1:13000/api/packages/Personal/generic/joker-ads/${GITHUB_SHA}"
+          for file in "${web_archive}" "${web_archive}.sha256" "${apk_archive}" "${apk_archive}.sha256"; do
+            printf 'user = "personal-ci-admin:%s"\n' "$PERSONAL_PKG_TOKEN" | \
+              curl --config - --fail --silent --show-error -X PUT --upload-file "${stage_dir}/${file}" "${pkg_base}/${file}"
+          done
+
+          for file in "${web_archive}" "${web_archive}.sha256" "${apk_archive}" "${apk_archive}.sha256"; do
+            printf 'user = "personal-ci-admin:%s"\n' "$PERSONAL_PKG_TOKEN" | \
+              curl --config - --fail --silent --show-error -o "${verify_dir}/${file}" "${pkg_base}/${file}"
+          done
+
+          (cd "$verify_dir" && sha256sum -c "${web_archive}.sha256" && sha256sum -c "${apk_archive}.sha256")
+          cmp -s "${stage_dir}/${web_archive}.sha256" "${verify_dir}/${web_archive}.sha256"
+          cmp -s "${stage_dir}/${apk_archive}.sha256" "${verify_dir}/${apk_archive}.sha256"
