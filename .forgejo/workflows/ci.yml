@@ -166,12 +166,12 @@ jobs:
 
           pkg_base="http://127.0.0.1:13000/api/packages/Personal/generic/joker-ads/${GITHUB_SHA}"
           for file in "${web_archive}" "${web_archive}.sha256" "${apk_archive}" "${apk_archive}.sha256"; do
-            printf 'user = "personal-ci-admin:%s"\n' "$PERSONAL_PKG_TOKEN" | \
+            printf 'user = "personal-pkg-bot:%s"\n' "$PERSONAL_PKG_TOKEN" | \
               curl --config - --fail --silent --show-error -X PUT --upload-file "${stage_dir}/${file}" "${pkg_base}/${file}"
           done
 
           for file in "${web_archive}" "${web_archive}.sha256" "${apk_archive}" "${apk_archive}.sha256"; do
-            printf 'user = "personal-ci-admin:%s"\n' "$PERSONAL_PKG_TOKEN" | \
+            printf 'user = "personal-pkg-bot:%s"\n' "$PERSONAL_PKG_TOKEN" | \
               curl --config - --fail --silent --show-error -o "${verify_dir}/${file}" "${pkg_base}/${file}"
           done
 
